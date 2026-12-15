@@ -37,6 +37,7 @@ import java.nio.file.Paths;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.Transaction;
+import org.hibernate.query.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -130,6 +131,12 @@ public class IntentInstanceServiceIntegrationTest {
     Transaction transaction = mock(Transaction.class);
     when(sessionFactory.openSession()).thenReturn(session);
     when(session.beginTransaction()).thenReturn(transaction);
+    @SuppressWarnings("unchecked")
+    Query<Long> existingInstances = mock(Query.class, org.mockito.Mockito.RETURNS_SELF);
+    when(session.createQuery(
+        "select count(*) from CCVPNInstance where instanceId = :instanceId", Long.class))
+        .thenReturn(existingInstances);
+    when(existingInstances.uniqueResult()).thenReturn(0L);
     this.intentService = new IntentInstanceServiceImpl(slicingService, intentAaiClient, intentSoClient, sessionFactory,
         resourceMgtServiceImpl, intentProperties);
   }

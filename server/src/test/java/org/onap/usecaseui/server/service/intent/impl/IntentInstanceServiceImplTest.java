@@ -65,6 +65,7 @@ import retrofit2.Call;
 import retrofit2.Response;
 
 import jakarta.annotation.Nullable;
+import jakarta.persistence.LockModeType;
 import jakarta.annotation.Resource;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -157,6 +158,7 @@ public class IntentInstanceServiceImplTest {
     }
     @Test
     public void createCCVPNInstanceTest() throws IOException {
+        stubInstanceIdUsage(0L);
         CCVPNInstance instance = new CCVPNInstance();
         instance.setInstanceId("1");
         instance.setJobId("1");
@@ -182,6 +184,7 @@ public class IntentInstanceServiceImplTest {
 
     @Test
     public void createCCVPNInstanceThrowErrorTest() throws IOException {
+        stubInstanceIdUsage(0L);
         CCVPNInstance instance = new CCVPNInstance();
         instance.setInstanceId("1");
         instance.setJobId("1");
@@ -196,8 +199,6 @@ public class IntentInstanceServiceImplTest {
         IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
         doThrow(new RuntimeException()).when(spy).saveIntentInstanceToAAI(isNull(),any(CCVPNInstance.class));
 
-        Transaction tx = Mockito.mock(Transaction.class);
-        Serializable save = Mockito.mock(Serializable.class);
         assertEquals(spy.createCCVPNInstance(instance), 0);
     }
 
@@ -207,10 +208,28 @@ public class IntentInstanceServiceImplTest {
     }
     @Test
     public void createCCVPNInstanceInstanceJobIdIsNullTest() throws IOException {
+        stubInstanceIdUsage(0L);
         CCVPNInstance instance = new CCVPNInstance();
         instance.setInstanceId("1");
         instance.setStatus("1");
         assertEquals(intentInstanceService.createCCVPNInstance(instance), 0);
+    }
+
+    @Test
+    public void createCcvpnRejectsReusedIdBeforeCallingSo() {
+        stubInstanceIdUsage(1L);
+        CCVPNInstance instance = new CCVPNInstance();
+        instance.setInstanceId("existing");
+        assertEquals(0, intentInstanceService.createCCVPNInstance(instance));
+        Mockito.verify(intentSoClient, Mockito.never()).createIntentInstance(any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubInstanceIdUsage(long count) {
+        when(session.beginTransaction()).thenReturn(mock(Transaction.class));
+        Query<Long> query = Mockito.mock(Query.class, Mockito.RETURNS_SELF);
+        when(session.createQuery(contains("select count(*) from CCVPNInstance"), eq(Long.class))).thenReturn(query);
+        when(query.uniqueResult()).thenReturn(count);
     }
 
     @Test
@@ -224,6 +243,7 @@ public class IntentInstanceServiceImplTest {
         instance.setResourceInstanceId("1");
         instance.setJobId("1");
         q.add(instance);
+        when(session.find(CCVPNInstance.class, instance.getId(), LockModeType.PESSIMISTIC_WRITE)).thenReturn(instance);
         when(query1.list()).thenReturn(q);
 
         OperationProgressInformation operationProgressInformation = new OperationProgressInformation();
@@ -249,7 +269,12 @@ public class IntentInstanceServiceImplTest {
         Mockito.doNothing().when(tx).commit();
 
         spy.getIntentInstanceProgress();
-        assertEquals(operation.getString("progress"),"100");
+        assertEquals(100, instance.getProgress());
+        Mockito.verify(spy).saveIntentInstanceToAAI(anyString(), eq(instance));
+
+        instance.setDeleteState(4);
+        spy.getIntentInstanceProgress();
+        Mockito.verify(spy, Mockito.times(1)).saveIntentInstanceToAAI(anyString(), eq(instance));
     }
     @Test
     public void getIntentInstanceCreateStatusTest() throws IOException {
@@ -262,6 +287,7 @@ public class IntentInstanceServiceImplTest {
         instance.setResourceInstanceId("1");
         instance.setJobId("1");
         q.add(instance);
+        when(session.find(CCVPNInstance.class, instance.getId(), LockModeType.PESSIMISTIC_WRITE)).thenReturn(instance);
         when(query1.list()).thenReturn(q);
 
         OperationProgressInformation operationProgressInformation = new OperationProgressInformation();
@@ -444,38 +470,205 @@ public class IntentInstanceServiceImplTest {
     }
 
     @Test
-    public void deleteIntentInstance() throws IOException {
-        CCVPNInstance instance = new CCVPNInstance();
-        instance.setResourceInstanceId("1");
+    @SuppressWarnings("unchecked")
+    public void legacyDeletionCanCompleteDuringScheduledRecovery() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        Call<JSONObject> aai = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(delete.execute()).thenAnswer(invocation -> acceptedDeletion(instance));
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenAnswer(invocation -> soOperation(instance, "finished"));
+        when(intentAaiClient.queryServiceInstance(nullable(String.class), nullable(String.class), anyString()))
+                .thenReturn(aai);
+        when(aai.execute()).thenReturn(soNotFound());
 
-        Query query = Mockito.mock(Query.class);
-        when(session.createQuery(anyString())).thenReturn(query);
-        when(query.setParameter(anyString(), anyString())).thenReturn(query);
-        when(query.uniqueResult()).thenReturn(instance);
+        intentInstanceService.deleteIntentInstance("1");
+        assertEquals(4, instance.getDeleteState());
 
-        Call mockCall = PowerMockito.mock(Call.class);
-        when(intentSoClient.deleteIntentInstance(any())).thenReturn(mockCall);
-        when(mockCall.execute()).thenReturn(null);
+        Query<String> pending = mock(Query.class, Mockito.RETURNS_SELF);
+        when(session.createQuery(anyString(), eq(String.class))).thenReturn(pending);
+        when(pending.getResultList()).thenReturn(List.of("1"));
+        intentInstanceService.resumeCcvpnDeletions();
 
-        Transaction tx = PowerMockito.mock(Transaction.class);
-        when(session.beginTransaction()).thenReturn(tx);
-        Serializable save = PowerMockito.mock(Serializable.class);
-        doNothing().when(session).delete(any());
-        doNothing().when(tx).commit();
-
-        IntentInstanceServiceImpl spy = spy(intentInstanceService);
-        doNothing().when(spy).deleteIntentInstanceToAAI(anyString());
-
-        spy.deleteIntentInstance("1");
+        assertEquals("already-absent", intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        Mockito.verify(intentSoClient).deleteIntentInstance(any(), eq(instance.getJobId()));
+        Mockito.verify(session, Mockito.never()).delete(any());
     }
 
+    @Test
+    public void confirmedDeletionDoesNotTrustTheOrchestrationRequestOutcome() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenReturn(Response.success(204, null));
+        when(delete.execute()).thenAnswer(invocation -> acceptedDeletion(instance));
+        when(status.execute()).thenReturn(soNotFound(), soStatus("Complete"));
+
+        assertEquals(Map.of("status", "pending", "attempt", 0),
+                intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        String requestId = instance.getJobId();
+        assertEquals(Map.of("status", "pending", "attempt", 0),
+                intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        assertEquals(Map.of("status", "pending", "attempt", 0),
+                intentInstanceService.confirmIntentInstanceDeletion("1", 0, 10000));
+        Mockito.verify(intentSoClient).deleteIntentInstance(any(), eq(requestId));
+        Mockito.verify(intentAaiClient, Mockito.never()).queryServiceInstance(any(), any(), any());
+    }
+
+    @Test
+    public void confirmedDeletionFindsTheOperationAfterTheSubmissionResponseIsLost() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        Call<JSONObject> aai = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(delete.execute()).thenThrow(new IOException("Response lost"));
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenAnswer(invocation -> soOperation(instance, "finished"));
+        when(intentAaiClient.queryServiceInstance(nullable(String.class), nullable(String.class), anyString()))
+                .thenReturn(aai);
+        when(aai.execute()).thenReturn(soNotFound());
+
+        Assert.assertThrows(IOException.class,
+                () -> intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        String requestId = instance.getJobId();
+        assertEquals("deleted", intentInstanceService.confirmIntentInstanceDeletion("1", 0, 10000));
+        Mockito.verify(intentSoClient).deleteIntentInstance(any(), eq(requestId));
+    }
+
+    @Test
+    public void confirmedDeletionReplaysAMissingOperationWithTheSameRequest() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(delete.execute()).thenThrow(new IOException("Connection lost"))
+                .thenAnswer(invocation -> acceptedDeletion(instance));
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenReturn(Response.success(204, null));
+
+        Assert.assertThrows(IOException.class,
+                () -> intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        String requestId = instance.getJobId();
+        assertEquals(Map.of("status", "pending", "attempt", 0),
+                intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        assertEquals(requestId, instance.getJobId());
+        Mockito.verify(intentSoClient, Mockito.times(2)).deleteIntentInstance(any(), eq(requestId));
+    }
+
+    @Test
+    public void confirmedDeletionTreatsAReportedDuplicateRequestAsPending() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(delete.execute()).thenAnswer(invocation -> Response.error(400, ResponseBody.create(
+                MediaType.get("application/json"),
+                "RequestId: " + instance.getJobId() + " already exists in the RequestDB InfraActiveRequests table")));
+
+        assertEquals(Map.of("status", "pending", "attempt", 0),
+                intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+    }
+
+    @Test
+    public void confirmedDeletionDoesNotReplayAMissingRequestOutsideTheReplayWindow() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        instance.setDeleteState(4);
+        instance.setJobId(new UUID(0x7000L, Long.MIN_VALUE).toString());
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenReturn(Response.success(204, null));
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+
+        IOException failure = Assert.assertThrows(IOException.class,
+                () -> intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000));
+        assertTrue(failure.getMessage().contains("outside the CCVPN replay window"));
+        Mockito.verify(intentSoClient, Mockito.never()).deleteIntentInstance(any(), anyString());
+    }
+
+    @Test
+    public void confirmedDeletionAllowsANewRequestOnlyAfterSOReportsOperationFailure() throws IOException {
+        CCVPNInstance instance = prepareConfirmedDeletion();
+        Call<JSONObject> status = mockDeleteCall();
+        Call<JSONObject> delete = mockDeleteCall();
+        Call<JSONObject> operation = mockDeleteCall();
+        when(intentSoClient.queryIntentDeletion(anyString())).thenReturn(status);
+        when(status.execute()).thenReturn(soNotFound());
+        when(intentSoClient.deleteIntentInstance(any(), anyString())).thenReturn(delete);
+        when(delete.execute()).thenAnswer(invocation -> acceptedDeletion(instance));
+        when(intentSoClient.queryIntentDeletionOperation(eq("test-resource"), anyString())).thenReturn(operation);
+        when(operation.execute()).thenAnswer(invocation -> soOperation(instance, "error"));
+
+        intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000);
+        String firstRequest = instance.getJobId();
+        Assert.assertThrows(IOException.class,
+                () -> intentInstanceService.confirmIntentInstanceDeletion("1", 0, 10000));
+        intentInstanceService.confirmIntentInstanceDeletion("1", null, 10000);
+        assertNotEquals(firstRequest, instance.getJobId());
+        Mockito.verify(intentSoClient).deleteIntentInstance(any(), eq(firstRequest));
+        Mockito.verify(intentSoClient).deleteIntentInstance(any(), eq(instance.getJobId()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private CCVPNInstance prepareConfirmedDeletion() {
+        CCVPNInstance instance = new CCVPNInstance();
+        instance.setResourceInstanceId("test-resource");
+        Query<CCVPNInstance> query = Mockito.mock(Query.class, Mockito.RETURNS_SELF);
+        when(session.createQuery(anyString(), eq(CCVPNInstance.class))).thenReturn(query);
+        when(query.getResultList()).thenReturn(List.of(instance));
+        when(session.beginTransaction()).thenReturn(Mockito.mock(Transaction.class));
+        return instance;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Call<JSONObject> mockDeleteCall() {
+        return mock(Call.class);
+    }
+
+    private static Response<JSONObject> acceptedDeletion(CCVPNInstance instance) {
+        return Response.success(202, new JSONObject(Map.of("jobId", instance.getJobId(), "status", "processing")));
+    }
+
+    private static Response<JSONObject> soNotFound() {
+        return Response.error(404, ResponseBody.create(MediaType.get("application/json"), "{}"));
+    }
+
+    private static Response<JSONObject> soStatus(String state) {
+        return Response.success(new JSONObject(Map.of("request",
+                Map.of("requestStatus", Map.of("requestState", state)))));
+    }
+
+    private static Response<JSONObject> soOperation(CCVPNInstance instance, String result) {
+        return Response.success(new JSONObject(Map.of("operation",
+                Map.of("serviceId", instance.getResourceInstanceId(), "operationId", instance.getJobId(),
+                        "result", result))));
+    }
 
     @Test
     public void invalidIntentInstanceTest() throws IOException {
         CCVPNInstance instance = new CCVPNInstance();
         instance.setResourceInstanceId("1");
 
-        Query query = Mockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class, Mockito.RETURNS_SELF);
         when(session.createQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(instance);
@@ -527,7 +720,7 @@ public class IntentInstanceServiceImplTest {
         instance.setJobId("1");
         instance.setStatus("1");
 
-        Query query = Mockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class, Mockito.RETURNS_SELF);
         when(session.createQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(instance);
@@ -974,8 +1167,9 @@ public class IntentInstanceServiceImplTest {
         CCVPNInstance ccvpnInstance = new CCVPNInstance();
         ccvpnInstance.setInstanceId(instance.getInstanceId());
 
-        Query query = mock(Query.class);
-        when(session.createQuery("from CCVPNInstance where instanceId = :instanceId")).thenReturn(query);
+        Query query = mock(Query.class, Mockito.RETURNS_SELF);
+        when(session.createQuery("from CCVPNInstance where deleteState = 0 and instanceId = :instanceId"))
+                .thenReturn(query);
         when(query.setParameter(anyString(), anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(ccvpnInstance);
 

@@ -22,6 +22,7 @@ import retrofit2.Call;
 import retrofit2.http.Body;
 import retrofit2.http.GET;
 import retrofit2.http.HTTP;
+import retrofit2.http.Header;
 import retrofit2.http.POST;
 import retrofit2.http.Path;
 
@@ -35,4 +36,14 @@ public interface IntentSoClient {
 
     @HTTP(method="DELETE", path="/so/infra/serviceIntent/v1/delete", hasBody = true)
     Call<JSONObject> deleteIntentInstance(@Body RequestBody body);
+
+    @HTTP(method = "DELETE", path = "/onap/so/infra/serviceIntent/v1/delete", hasBody = true)
+    Call<JSONObject> deleteIntentInstance(@Body RequestBody body, @Header("X-ONAP-RequestID") String requestId);
+
+    @GET("/onap/so/infra/orchestrationRequests/v7/{requestId}")
+    Call<JSONObject> queryIntentDeletion(@Path("requestId") String requestId);
+
+    @GET("/onap/so/infra/e2eServiceInstances/v3/{serviceId}/operations/{operationId}")
+    Call<JSONObject> queryIntentDeletionOperation(@Path("serviceId") String serviceId,
+            @Path("operationId") String operationId);
 }

@@ -35,6 +35,11 @@ public class IntentScheduleTask {
     public void getIntentInstanceCompleteness() {
         intentInstanceService.getIntentInstanceProgress();
     }
+    @Scheduled(cron = "${intents.deletion-recovery.cron:0/20 * * * * ?}")
+    public void resumeCcvpnDeletions() {
+        intentInstanceService.resumeCcvpnDeletions();
+    }
+
     @Scheduled(cron = "0/5 * * * * ?")
     public void getIntentInstanceBandwidth() throws IOException {
         intentInstanceService.getIntentInstanceBandwidth();

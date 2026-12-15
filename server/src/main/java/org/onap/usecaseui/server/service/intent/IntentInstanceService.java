@@ -38,6 +38,10 @@ public interface IntentInstanceService {
 
     void deleteIntentInstance(String instanceId);
 
+    void resumeCcvpnDeletions();
+
+    Object confirmIntentInstanceDeletion(String instanceId, Integer attempt, long timeoutMillis) throws IOException;
+
     void activeIntentInstance(String instanceId);
 
     void invalidIntentInstance(String instanceId);

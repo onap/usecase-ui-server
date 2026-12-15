@@ -22,6 +22,7 @@ package org.onap.usecaseui.server.service.intent.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.hibernate.query.Query;
 import org.hibernate.Session;
@@ -47,6 +48,7 @@ import org.onap.usecaseui.server.util.UuiCommonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import retrofit2.Call;
 import retrofit2.Response;
 
 import jakarta.transaction.Transactional;
@@ -54,6 +56,9 @@ import jakarta.transaction.Transactional;
 import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,6 +70,21 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
     private static final List<String> MB_COMPANY = Arrays.asList(new String[] {"mbps", "mb"});
     private static final int MAX_BANDWIDTH = 6000;
     private static final int MIN_BANDWIDTH = 100;
+    private static final int CCVPN_CREATION_LOCK_NAMESPACE = 0x4356504e;
+    private static final int SO_DELETION_CONFIRMED = 2;
+    private static final int DELETION_CONFIRMED = 3;
+    private static final int SO_DELETION_REQUESTED = 4;
+    // Keep automatic replays well inside SO's active request retention period.
+    private static final long SO_DELETE_REPLAY_WINDOW_MS = TimeUnit.HOURS.toMillis(1);
+    private static final ScheduledThreadPoolExecutor deletionDeadlines = new ScheduledThreadPoolExecutor(1, task -> {
+        Thread thread = new Thread(task, "ccvpn-deletion-deadline");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    static {
+        deletionDeadlines.setRemoveOnCancelPolicy(true);
+    }
 
     private final SlicingService slicingService;
     private final IntentAaiClient intentAaiClient;
@@ -179,20 +199,38 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         Transaction tx = null;
         try{
 
-            if (null == instance){
-                logger.error("instance is null!");
+            if (instance == null || instance.getInstanceId() == null || instance.getInstanceId().isBlank()) {
+                logger.error("Missing CCVPN instance ID");
+                return 0;
+            }
+            tx = session.beginTransaction();
+            // Serialize creates for the same ID across UUI replicas, including IDs with no row yet.
+            session.doWork(connection -> {
+                try (var lock = connection.prepareStatement("select pg_advisory_xact_lock(?, ?)")) {
+                    lock.setInt(1, CCVPN_CREATION_LOCK_NAMESPACE);
+                    lock.setInt(2, instance.getInstanceId().hashCode());
+                    lock.setQueryTimeout(10);
+                    lock.execute();
+                }
+            });
+            Long existingCount = session.createQuery(
+                    "select count(*) from CCVPNInstance where instanceId = :instanceId", Long.class)
+                    .setParameter("instanceId", instance.getInstanceId()).uniqueResult();
+            if (existingCount != null && existingCount > 0) {
+                logger.warn("CCVPN instance ID {} has already been used", instance.getInstanceId());
+                tx.commit();
                 return 0;
             }
             String jobId = createIntentInstanceToSO(instance);
             if (null == jobId){
                 logger.error("create Instance error：jobId is null");
+                tx.rollback();
                 return 0;
             }
             instance.setJobId(jobId);
             instance.setResourceInstanceId("cll-"+instance.getInstanceId());
             saveIntentInstanceToAAI(null, instance);
 
-            tx = session.beginTransaction();
             session.save(instance);
             tx.commit();
             return 1;
@@ -250,67 +288,52 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
 
     @Override
     public void getIntentInstanceProgress() {
-        List<CCVPNInstance> instanceList = getInstanceByFinishedFlag("0");
-        for (CCVPNInstance instance: instanceList) {
+        for (CCVPNInstance instance : getInstanceByFinishedFlag("0")) {
             try {
-
                 int progress = getProgressByJobId(instance);
-                instance.setProgress(progress);
-                if (progress >=100) {
-                    instance.setStatus("1");
-                    saveIntentInstanceToAAI(IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-" + instance.getInstanceId(),instance);
-                }
-            }
-            catch (Exception e) {
-                logger.info("get progress exception:"+e);
+                saveProgress(instance, progress, progress >= 100 ? "1" : null);
+            } catch (Exception e) {
+                logger.info("Could not update CCVPN progress for {}", instance.getInstanceId(), e);
             }
         }
-        saveProgress(instanceList);
-
     }
+
     @Override
     public void getIntentInstanceCreateStatus() {
-        List<CCVPNInstance> instanceList = getInstanceByFinishedFlag("0");
-        for (CCVPNInstance instance: instanceList) {
+        for (CCVPNInstance instance : getInstanceByFinishedFlag("0")) {
             try {
-
                 int flag = getCreateStatusByJobId(instance);
                 if (flag > 0) {
-                    instance.setStatus(flag + "");
-                    saveIntentInstanceToAAI(IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-" + instance.getInstanceId(),instance);
+                    saveProgress(instance, null, String.valueOf(flag));
                 }
-            }
-            catch (Exception e) {
-                logger.info("get progress exception:"+e);
+            } catch (Exception e) {
+                logger.info("Could not update CCVPN creation status for {}", instance.getInstanceId(), e);
             }
         }
-        saveProgress(instanceList);
-
     }
 
-    private void saveProgress(List<CCVPNInstance> instanceList) {
-        if(instanceList == null || instanceList.isEmpty()) {
-            return;
-        }
-        Session session = getSession();
-        Transaction tx = null;
-        try {
-            tx = session.beginTransaction();
-            for (CCVPNInstance instance : instanceList) {
-                session.update(instance);
-                session.flush();
+    private void saveProgress(CCVPNInstance snapshot, Integer progress, String status) throws IOException {
+        try (Session session = getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                CCVPNInstance current = session.find(
+                        CCVPNInstance.class, snapshot.getId(), LockModeType.PESSIMISTIC_WRITE);
+                if (current != null && current.getDeleteState() == 0
+                        && Objects.equals(current.getJobId(), snapshot.getJobId())) {
+                    if (progress != null) {
+                        current.setProgress(progress);
+                    }
+                    if (status != null) {
+                        current.setStatus(status);
+                        String aaiId = IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-" + current.getInstanceId();
+                        saveIntentInstanceToAAI(aaiId, current);
+                    }
+                }
+                transaction.commit();
+            } catch (IOException | RuntimeException e) {
+                transaction.rollback();
+                throw e;
             }
-            tx.commit();
-            logger.info("update progress ok");
-
-        } catch (Exception e) {
-            if(tx!=null){
-                tx.rollback();
-            }
-            logger.error("update progress exception:"+e);
-
-        } finally {
-            session.close();
         }
     }
 
@@ -460,32 +483,297 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
 
     @Override
     public void deleteIntentInstance(String instanceId) {
-        CCVPNInstance result = null;
-        Session session = getSession();
         try {
-
-            result = (CCVPNInstance)session.createQuery("from CCVPNInstance where deleteState = 0 and instanceId = :instanceId")
-                    .setParameter("instanceId", instanceId).uniqueResult();
-            logger.info("get CCVPNInstance OK, id=" + instanceId);
-
-        } catch (Exception e) {
-            logger.error("getodel occur exception:"+e);
-
-        } finally {
-            session.close();
-        }
-        try {
-            String serviceInstanceId = result.getResourceInstanceId();
-            deleteInstanceToSO(serviceInstanceId);
-            deleteIntentInstanceToAAI(IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-"+instanceId);
-            deleteInstance(result);
-        }catch (Exception e) {
-            logger.error("delete instance to SO error :" + e);
+            deleteCcvpnInstance(instanceId, DeletionMode.REQUEST, 10000);
+        } catch (IOException | RuntimeException e) {
+            logger.error("Could not start CCVPN deletion for {}", instanceId, e);
         }
     }
 
+    @Override
+    public void resumeCcvpnDeletions() {
+        List<String> instanceIds;
+        try (Session session = getSession()) {
+            instanceIds = session.createQuery(
+                    "select distinct instanceId from CCVPNInstance where deleteState in (:states)", String.class)
+                    .setParameterList("states", List.of(SO_DELETION_REQUESTED, SO_DELETION_CONFIRMED))
+                    .getResultList();
+        }
+        for (String instanceId : instanceIds) {
+            try {
+                deleteCcvpnInstance(instanceId, DeletionMode.RECOVERY, 10000);
+            } catch (IOException | RuntimeException e) {
+                logger.warn("Could not resume CCVPN deletion for {}", instanceId, e);
+            }
+        }
+    }
 
     private void deleteInstanceToSO(String serviceInstanceId) throws IOException {
+        intentSoClient.deleteIntentInstance(intentDeletionRequest(serviceInstanceId)).execute();
+    }
+
+    @Override
+    public Object confirmIntentInstanceDeletion(String instanceId, Integer attempt, long timeoutMillis)
+            throws IOException {
+        if (attempt != null && attempt != 0) {
+            throw new IllegalArgumentException("Invalid SO deletion poll");
+        }
+        return deleteCcvpnInstance(instanceId, attempt == null ? DeletionMode.REQUEST : DeletionMode.POLL,
+                timeoutMillis);
+    }
+
+    private enum DeletionMode {
+        REQUEST, POLL, RECOVERY
+    }
+
+    private Object deleteCcvpnInstance(String instanceId, DeletionMode mode, long timeoutMillis) throws IOException {
+        if (timeoutMillis <= 0) {
+            throw new java.net.SocketTimeoutException("CCVPN deletion deadline expired");
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMillis, 10000));
+        DeletionStep step = confirmSoDeletion(instanceId, mode, deadline);
+        if (step.submission() != null) {
+            submitReservedDeletion(instanceId, step, deadline);
+        }
+        return switch (step.outcome()) {
+            case "deleted" -> finishConfirmedDeletion(instanceId, step.rowId(), deadline);
+            case "pending" -> Map.of("status", "pending", "attempt", 0);
+            default -> step.outcome();
+        };
+    }
+
+    private void submitReservedDeletion(String instanceId, DeletionStep step, long deadline) throws IOException {
+        DeletionSubmission submission = step.submission();
+        try (Session session = getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                CCVPNInstance instance = lockCcvpnForDeletion(session, instanceId, deadline);
+                if (instance.getId() == step.rowId() && instance.getDeleteState() == SO_DELETION_REQUESTED
+                        && submission.requestId().equals(instance.getJobId())) {
+                    Response<JSONObject> current = executeBefore(
+                            intentSoClient.queryIntentDeletion(submission.requestId()), deadline);
+                    if (current.code() == 404) {
+                        submitToSO(submission, deadline);
+                    } else if (!current.isSuccessful()) {
+                        throw new IOException("SO deletion lookup returned HTTP " + current.code()
+                                + " for request " + submission.requestId());
+                    }
+                }
+                transaction.commit();
+            } catch (IOException | RuntimeException e) {
+                transaction.rollback();
+                throw e;
+            }
+        }
+    }
+
+    private void submitToSO(DeletionSubmission submission, long deadline) throws IOException {
+        Response<JSONObject> submitted = executeBefore(intentSoClient.deleteIntentInstance(
+                intentDeletionRequest(submission.resourceId()), submission.requestId()), deadline);
+        if (submitted.isSuccessful()) {
+            JSONObject body = submitted.body();
+            if (body == null || !submission.requestId().equals(body.getString("jobId"))) {
+                throw new IOException("SO did not use the CCVPN request ID as the deletion operation ID: "
+                        + submission.requestId());
+            }
+            return;
+        }
+        String error = submitted.errorBody() == null ? "" : submitted.errorBody().string();
+        if (submitted.code() == 400 && error.contains(submission.requestId())
+                && error.contains("already exists in the RequestDB")) {
+            return;
+        }
+        throw new IOException("SO rejected CCVPN deletion with HTTP " + submitted.code()
+                + " for request " + submission.requestId());
+    }
+
+    private record DeletionSubmission(String resourceId, String requestId) { }
+
+    private record DeletionStep(int rowId, String outcome, DeletionSubmission submission) {
+        DeletionStep(int rowId, String outcome) {
+            this(rowId, outcome, null);
+        }
+    }
+
+    private DeletionStep confirmSoDeletion(String instanceId, DeletionMode mode, long deadline)
+            throws IOException {
+        try (Session session = getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                CCVPNInstance instance = lockCcvpnForDeletion(session, instanceId, deadline);
+                DeletionStep step = switch (instance.getDeleteState()) {
+                    case DELETION_CONFIRMED -> new DeletionStep(instance.getId(), "already-absent");
+                    case SO_DELETION_CONFIRMED -> new DeletionStep(instance.getId(), "deleted");
+                    case SO_DELETION_REQUESTED -> checkSoDeletion(instance, mode, deadline);
+                    case 0 -> {
+                        if (mode != DeletionMode.REQUEST) {
+                            throw new IOException("No pending SO deletion for " + instanceId);
+                        }
+                        yield reserveSoDeletion(instance);
+                    }
+                    default -> throw new IOException("Unknown CCVPN deletion state for " + instanceId);
+                };
+                // Commit the reservation before sending any request to SO.
+                transaction.commit();
+                return step;
+            } catch (IOException | RuntimeException e) {
+                transaction.rollback();
+                throw e;
+            }
+        }
+    }
+
+    private DeletionStep reserveSoDeletion(CCVPNInstance instance) throws IOException {
+        String resourceId = instance.getResourceInstanceId();
+        if (resourceId == null || resourceId.isBlank()) {
+            throw new IOException("No SO resource ID for CCVPN instance " + instance.getInstanceId());
+        }
+        String requestId = newDeletionRequestId().toString();
+        // Preserve the in-flight UUID even if the caller loses the SO submission response.
+        instance.setJobId(requestId);
+        instance.setDeleteState(SO_DELETION_REQUESTED);
+        return new DeletionStep(instance.getId(), "pending", new DeletionSubmission(resourceId, requestId));
+    }
+
+    private static UUID newDeletionRequestId() {
+        // UUIDv7 keeps the reservation time in the existing job_id column.
+        UUID entropy = UUID.randomUUID();
+        long timestamp = System.currentTimeMillis() << 16;
+        return new UUID(timestamp | 0x7000L | (entropy.getMostSignificantBits() & 0xfffL),
+                entropy.getLeastSignificantBits());
+    }
+
+    private String finishConfirmedDeletion(String instanceId, int rowId, long deadline) throws IOException {
+        try (Session session = getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                CCVPNInstance instance = lockCcvpnForDeletion(session, instanceId, deadline);
+                if (instance.getId() != rowId) {
+                    throw new IOException("CCVPN instance was replaced before AAI cleanup: " + instanceId);
+                }
+                if (instance.getDeleteState() == DELETION_CONFIRMED) {
+                    transaction.commit();
+                    return "already-absent";
+                }
+                removeIntentInstanceFromAai(IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-" + instanceId, deadline);
+                remainingDeletionTime(deadline);
+                instance.setDeleteState(DELETION_CONFIRMED);
+                transaction.commit();
+                return "deleted";
+            } catch (IOException | RuntimeException e) {
+                transaction.rollback();
+                throw e;
+            }
+        }
+    }
+
+    private CCVPNInstance lockCcvpnForDeletion(Session session, String instanceId, long deadline) throws IOException {
+        List<CCVPNInstance> instances = session.createQuery(
+                "from CCVPNInstance where instanceId = :instanceId", CCVPNInstance.class)
+                .setParameter("instanceId", instanceId).setLockMode(LockModeType.PESSIMISTIC_WRITE).setMaxResults(2)
+                .setTimeout(1 + (int) TimeUnit.NANOSECONDS.toSeconds(remainingDeletionTime(deadline) - 1))
+                .getResultList();
+        if (instances.isEmpty()) {
+            throw new IOException("Missing CCVPN instance and its SO deletion outcome: " + instanceId);
+        }
+        if (instances.size() > 1) {
+            throw new IOException("Multiple CCVPN rows for instance " + instanceId);
+        }
+        return instances.get(0);
+    }
+
+    private DeletionStep checkSoDeletion(CCVPNInstance instance, DeletionMode mode, long deadline) throws IOException {
+        int rowId = instance.getId();
+        String requestId = instance.getJobId();
+        String resourceId = instance.getResourceInstanceId();
+        Response<JSONObject> report = executeBefore(
+                intentSoClient.queryIntentDeletionOperation(resourceId, requestId), deadline);
+        if (report.code() == 204 || report.code() == 404) {
+            return recoverMissingSoOperation(instance, mode, deadline);
+        }
+        if (!report.isSuccessful() || report.body() == null) {
+            throw new IOException("SO deletion operation returned HTTP " + report.code() + " for request " + requestId);
+        }
+        JSONObject operation = report.body().getJSONObject("operation");
+        if (operation == null || !requestId.equals(operation.getString("operationId"))
+                || !resourceId.equals(operation.getString("serviceId"))) {
+            throw new IOException("SO returned a mismatched CCVPN operation for request " + requestId);
+        }
+        String result = operation.getString("result");
+        if ("FINISHED".equalsIgnoreCase(result)) {
+            instance.setDeleteState(SO_DELETION_CONFIRMED);
+            return new DeletionStep(rowId, "deleted");
+        }
+        if ("ERROR".equalsIgnoreCase(result) || "FAILED".equalsIgnoreCase(result)
+                || "TIMEOUT".equalsIgnoreCase(result)) {
+            if (mode != DeletionMode.REQUEST) {
+                throw new IOException("SO CCVPN deletion " + requestId + " ended with result " + result);
+            }
+            return reserveSoDeletion(instance);
+        }
+        return new DeletionStep(rowId, "pending");
+    }
+
+    private DeletionStep recoverMissingSoOperation(CCVPNInstance instance, DeletionMode mode, long deadline)
+            throws IOException {
+        String requestId = instance.getJobId();
+        Response<JSONObject> request = executeBefore(intentSoClient.queryIntentDeletion(requestId), deadline);
+        if (request.isSuccessful()) {
+            // The orchestration record is useful for deduplication. It does not report the CLL outcome.
+            return new DeletionStep(instance.getId(), "pending");
+        }
+        if (request.code() != 404) {
+            throw new IOException("SO deletion lookup returned HTTP " + request.code() + " for request " + requestId);
+        }
+        UUID reserved = UUID.fromString(requestId);
+        long age = System.currentTimeMillis() - (reserved.getMostSignificantBits() >>> 16);
+        if (reserved.version() != 7 || age < 0 || age >= SO_DELETE_REPLAY_WINDOW_MS) {
+            throw new IOException("SO request " + requestId + " is missing outside the CCVPN replay window");
+        }
+        if (mode == DeletionMode.POLL) {
+            return new DeletionStep(instance.getId(), "pending");
+        }
+        return new DeletionStep(instance.getId(), "pending",
+                new DeletionSubmission(instance.getResourceInstanceId(), requestId));
+    }
+
+    private void removeIntentInstanceFromAai(String instanceId, long deadline) throws IOException {
+        String customer = intentProperties.getGlobalCustomerId();
+        String service = intentProperties.getServiceType();
+        Response<JSONObject> current = executeBefore(
+                intentAaiClient.queryServiceInstance(customer, service, instanceId), deadline);
+        if (current.code() == 404) {
+            return;
+        }
+        if (!current.isSuccessful() || current.body() == null) {
+            throw new IOException("AAI lookup for CCVPN deletion returned HTTP " + current.code());
+        }
+        Response<Void> removed = executeBefore(intentAaiClient.deleteServiceInstance(customer, service, instanceId,
+                current.body().getString("resource-version")), deadline);
+        if (!removed.isSuccessful() && removed.code() != 404) {
+            throw new IOException("AAI CCVPN deletion returned HTTP " + removed.code());
+        }
+    }
+
+    private static long remainingDeletionTime(long deadline) throws IOException {
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
+            throw new java.net.SocketTimeoutException("CCVPN deletion deadline expired");
+        }
+        return remaining;
+    }
+
+    private static <T> Response<T> executeBefore(Call<T> call, long deadline) throws IOException {
+        ScheduledFuture<?> timeout = deletionDeadlines.schedule(call::cancel, remainingDeletionTime(deadline),
+                TimeUnit.NANOSECONDS);
+        try {
+            return call.execute();
+        } finally {
+            timeout.cancel(false);
+        }
+    }
+
+    private okhttp3.RequestBody intentDeletionRequest(String serviceInstanceId) {
         JSONObject params = new JSONObject();
         params.put("serviceInstanceID", serviceInstanceId);
         params.put("globalSubscriberId", "IBNCustomer");
@@ -494,31 +782,7 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         JSONObject additionalProperties = new JSONObject();
         additionalProperties.put("enableSdnc", "true");
         params.put("additionalProperties", additionalProperties);
-        okhttp3.RequestBody requestBody = okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json"), JSON.toJSONString(params));
-        intentSoClient.deleteIntentInstance(requestBody).execute();
-    }
-    private String deleteInstance(CCVPNInstance instance) {
-        Transaction tx = null;
-        String result="0";
-        Session session = getSession();
-        try {
-            tx = session.beginTransaction();
-
-            session.delete(instance);
-            tx.commit();
-            logger.info("delete instance OK, id=" + instance.getInstanceId());
-
-            result="1";
-        } catch (Exception e) {
-            if(tx!=null){
-                tx.rollback();
-            }
-            logger.error("delete instance occur exception:"+e);
-
-        } finally {
-            session.close();
-        }
-        return result;
+        return okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json"), JSON.toJSONString(params));
     }
 
     @Override
@@ -527,20 +791,20 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         Session session = getSession();
         Transaction tx = null;
         try {
-
+            tx = session.beginTransaction();
             instance = (CCVPNInstance)session.createQuery("from CCVPNInstance where deleteState = 0 and instanceId = :instanceId and status = :status")
-                    .setParameter("instanceId", instanceId).setParameter("status", "3").uniqueResult();
+                    .setParameter("instanceId", instanceId).setParameter("status", "3")
+                    .setLockMode(LockModeType.PESSIMISTIC_WRITE).uniqueResult();
             logger.info("get instance OK, id=" + instanceId);
 
-            if (null == instance) {
-                logger.error("instance is null!");
+            if (instance == null) {
+                tx.commit();
                 return;
             }
 
             String jobId = createIntentInstanceToSO(instance);
             instance.setStatus("0");
             instance.setJobId(jobId);
-            tx = session.beginTransaction();
             session.save(instance);
             tx.commit();
 
@@ -559,17 +823,17 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         Session session = getSession();
         Transaction tx = null;
         try {
+            tx = session.beginTransaction();
             instance = (CCVPNInstance)session.createQuery("from CCVPNInstance where deleteState = 0 and instanceId = :instanceId")
-                    .setParameter("instanceId", instanceId).uniqueResult();
+                    .setParameter("instanceId", instanceId).setLockMode(LockModeType.PESSIMISTIC_WRITE).uniqueResult();
             logger.info("get instance OK, id=" + instanceId);
 
-            if (null == instance) {
-                logger.error("instance is null!");
+            if (instance == null) {
+                tx.commit();
                 return;
             }
             deleteInstanceToSO(instance.getInstanceId());
             instance.setStatus("3");
-            tx = session.beginTransaction();
             session.save(instance);
             session.flush();
             tx.commit();
@@ -658,7 +922,7 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         try {
             JSONObject result = new JSONObject();
             JSONArray instanceInfos = new JSONArray();
-            String hql = "from CCVPNInstance i where i.instanceId in (:ids)";
+            String hql = "from CCVPNInstance i where i.deleteState = 0 and i.instanceId in (:ids)";
             Query query = session.createQuery(hql).setParameter("ids", ids);
             List<CCVPNInstance> queryResult= query.list();
             if (queryResult != null && queryResult.size() > 0) {
@@ -899,12 +1163,14 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
             }
             instance.setResourceInstanceId("cll-"+instance.getInstanceId());
 
-            CCVPNInstance ccvpnInstance = (CCVPNInstance)session.createQuery("from CCVPNInstance where instanceId = :instanceId")
-                    .setParameter("instanceId", instance.getInstanceId()).uniqueResult();
+            tx = session.beginTransaction();
+            CCVPNInstance ccvpnInstance = (CCVPNInstance) session.createQuery(
+                    "from CCVPNInstance where deleteState = 0 and instanceId = :instanceId")
+                    .setParameter("instanceId", instance.getInstanceId())
+                    .setLockMode(LockModeType.PESSIMISTIC_WRITE).uniqueResult();
             ccvpnInstance.setAccessPointOneBandWidth(instance.getAccessPointOneBandWidth());
             saveIntentInstanceToAAI(IntentConstant.INTENT_INSTANCE_ID_PREFIX + "-" + ccvpnInstance.getInstanceId(), ccvpnInstance);
 
-            tx = session.beginTransaction();
             session.update(ccvpnInstance);
             tx.commit();
             return 1;
