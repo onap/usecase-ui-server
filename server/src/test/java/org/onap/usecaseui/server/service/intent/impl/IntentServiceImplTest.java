@@ -32,12 +32,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.onap.usecaseui.server.bean.intent.IntentModel;
 import org.onap.usecaseui.server.constant.IntentConstant;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.api.support.membermodification.MemberModifier;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.powermock.api.mockito.PowerMockito.*;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 
 @RunWith(MockitoJUnitRunner.class)
@@ -56,7 +58,8 @@ public class IntentServiceImplTest {
 
     @Before
     public void before() throws Exception {
-        MemberModifier.field(IntentServiceImpl.class, "sessionFactory").set(intentService , sessionFactory);
+        ReflectionTestUtils.setField(intentService, "entityManagerFactory", sessionFactory);
+        when(sessionFactory.unwrap(SessionFactory.class)).thenReturn(sessionFactory);
         when(sessionFactory.openSession()).thenReturn(session);
     }
 
@@ -204,7 +207,7 @@ public class IntentServiceImplTest {
     public void getActiveModelTypeTest() {
         IntentModel intentModel = new IntentModel();
         intentModel.setModelType("ccvpn");
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery(anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(intentModel);
         assertEquals(intentService.getActiveModelType(), "ccvpn");
@@ -223,19 +226,19 @@ public class IntentServiceImplTest {
     }
     @Test
     public void activeModelByTypeTest() {
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery("from IntentModel where active=1")).thenReturn(query);
         IntentModel intentModel = new IntentModel();
         intentModel.setActive(1);
         List<IntentModel> list = new ArrayList<>();
         list.add(intentModel);
         when(query.list()).thenReturn(list);
-        Serializable save = PowerMockito.mock(Serializable.class);
+        Serializable save = Mockito.mock(Serializable.class);
         when(session.save(intentModel)).thenReturn(save);
 
-        Query query1 = PowerMockito.mock(Query.class);
+        Query query1 = Mockito.mock(Query.class);
         when(session.createQuery("from IntentModel where modelType = :modelType order by createTime desc")).thenReturn(query1);
         when(query1.setParameter("modelType", 1)).thenReturn(query1);
         List<IntentModel> list1 = new ArrayList<>();

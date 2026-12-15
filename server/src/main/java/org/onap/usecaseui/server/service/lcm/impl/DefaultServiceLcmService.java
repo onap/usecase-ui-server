@@ -21,7 +21,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.http.HttpServletRequest;
 
 import com.google.common.base.Throwables;
@@ -31,7 +32,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.hibernate.query.Query;
 import org.hibernate.Session;
-import org.hibernate.SessionFactory;
 import org.onap.usecaseui.server.bean.ServiceBean;
 import org.onap.usecaseui.server.bean.ServiceInstanceOperations;
 import org.onap.usecaseui.server.service.lcm.ServiceLcmService;
@@ -53,11 +53,14 @@ import retrofit2.Response;
 @RequiredArgsConstructor
 public class DefaultServiceLcmService implements ServiceLcmService {
 
-    private final EntityManagerFactory entityManagerFactory;
     private final SOClient soClient;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
     public Session getSession() {
-        return entityManagerFactory.unwrap(SessionFactory.class).getCurrentSession();}
+        return entityManager.unwrap(Session.class);
+    }
 
     @Override
     public ServiceOperation instantiateService(HttpServletRequest request) {

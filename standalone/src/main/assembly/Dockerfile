@@ -17,4 +17,4 @@ RUN addgroup -S uui && adduser -S uui -G uui && chown -R uui:uui /home/uui
 
 USER uui
 WORKDIR /home/uui
-ENTRYPOINT /home/uui/bin/run.sh
+ENTRYPOINT ["/home/uui/bin/run.sh"]

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.transaction.Transactional;
 
 import com.alibaba.fastjson.JSON;
@@ -50,10 +51,10 @@ public class IntentServiceImpl implements IntentService {
     private static final Logger logger = LoggerFactory.getLogger(IntentServiceImpl.class);
 
     @Autowired
-    private SessionFactory sessionFactory;
+    private EntityManagerFactory entityManagerFactory;
 
     private Session getSession() {
-        return sessionFactory.openSession();
+        return entityManagerFactory.unwrap(SessionFactory.class).openSession();
     }
 
     private final static int MAX_NUMBER_OF_UES = 100000;

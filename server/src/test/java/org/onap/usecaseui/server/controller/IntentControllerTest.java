@@ -21,11 +21,11 @@ import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.junit.Assert;
 import org.junit.Before;
-import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.onap.usecaseui.server.bean.HttpResponseResult;
@@ -36,8 +36,7 @@ import org.onap.usecaseui.server.service.intent.impl.IntentServiceImpl;
 import org.onap.usecaseui.server.util.HttpUtil;
 import org.onap.usecaseui.server.util.Page;
 import org.onap.usecaseui.server.util.UploadFileUtil;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.api.support.membermodification.MemberModifier;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import jakarta.annotation.Resource;
@@ -53,10 +52,13 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
-import static org.powermock.api.mockito.PowerMockito.*;
 
 @RunWith(MockitoJUnitRunner.class)
 public class IntentControllerTest {
@@ -83,41 +85,38 @@ public class IntentControllerTest {
 
     @Before
     public void before() throws IllegalAccessException {
-        MemberModifier.field(IntentController.class, "intentService").set(intentController , intentService);
-        MemberModifier.field(IntentController.class, "intentInstanceService").set(intentController , intentInstanceService);
-        MemberModifier.field(IntentServiceImpl.class, "sessionFactory").set(intentService1 , sessionFactory);
-    }
-
-    @BeforeClass
-    public static void init(){
-        Mockito.mockStatic(UploadFileUtil.class);
-        Mockito.mockStatic(HttpUtil.class,"IntentControllerTest");
+        ReflectionTestUtils.setField(intentController, "intentService", intentService);
+        ReflectionTestUtils.setField(intentController, "intentInstanceService", intentInstanceService);
+        ReflectionTestUtils.setField(intentService1, "entityManagerFactory", sessionFactory);
     }
 
     @Test
     public void uploadModelTest() throws Exception {
-        MultipartFile file=PowerMockito.mock(MultipartFile.class);
-        PowerMockito.when(file.getOriginalFilename()).thenReturn("filename.zip");
-        IntentController spy = PowerMockito.spy(intentController);
-        File dest=PowerMockito.mock(File.class);
-        when(spy.newFile(anyString())).thenReturn(dest);
-        File parent=PowerMockito.mock(File.class);
+        MultipartFile file=Mockito.mock(MultipartFile.class);
+        Mockito.when(file.getOriginalFilename()).thenReturn("filename.zip");
+        IntentController spy = Mockito.spy(intentController);
+        File dest=Mockito.mock(File.class);
+        Mockito.doReturn(dest).when(spy).newFile(anyString());
+        File parent=Mockito.mock(File.class);
         when(dest.getParentFile()).thenReturn(parent);
         when(parent.mkdirs()).thenReturn(true);
         doNothing().when(file).transferTo(dest);
         when(dest.length()).thenReturn(1024L);
-        when(UploadFileUtil.formUpload(anyString(), any(Map.class), any(Map.class),anyString())).thenReturn("ok");
-        when(intentService.addModel(any(IntentModel.class))).thenReturn("1");
-        assertEquals(spy.uploadModel(file, "5gs"), "1");
+        try (MockedStatic<UploadFileUtil> upload = Mockito.mockStatic(UploadFileUtil.class)) {
+            upload.when(() -> UploadFileUtil.formUpload(anyString(), isNull(), anyMap(), isNull()))
+                .thenReturn("ok");
+            when(intentService.addModel(any(IntentModel.class))).thenReturn("1");
+            assertEquals(spy.uploadModel(file, "5gs"), "1");
+        }
     }
     @Test
     public void uploadModelTestThrowError() throws Exception {
-        MultipartFile file=PowerMockito.mock(MultipartFile.class);
-        PowerMockito.when(file.getOriginalFilename()).thenReturn("filename.zip");
-        IntentController spy = PowerMockito.spy(intentController);
-        File dest=PowerMockito.mock(File.class);
-        when(spy.newFile(anyString())).thenReturn(dest);
-        File parent=PowerMockito.mock(File.class);
+        MultipartFile file=Mockito.mock(MultipartFile.class);
+        Mockito.when(file.getOriginalFilename()).thenReturn("filename.zip");
+        IntentController spy = Mockito.spy(intentController);
+        File dest=Mockito.mock(File.class);
+        Mockito.doReturn(dest).when(spy).newFile(anyString());
+        File parent=Mockito.mock(File.class);
         when(dest.getParentFile()).thenReturn(parent);
         when(parent.mkdirs()).thenReturn(true);
         doThrow(new RuntimeException()).when(file).transferTo(dest);
@@ -135,9 +134,11 @@ public class IntentControllerTest {
         when(intentService.activeModel(anyString())).thenReturn(model);
         when(intentService.activeModelFile(model)).thenReturn(path);
 
-        HttpResponseResult mock = PowerMockito.mock(HttpResponseResult.class);
-        Mockito.when(HttpUtil.sendPostRequestByJson(anyString(), any(), anyString())).thenReturn(mock);
-        assertEquals(intentController.activeModel(modelId), "1");
+        HttpResponseResult mock = Mockito.mock(HttpResponseResult.class);
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendPostRequestByJson(anyString(), any(), anyString())).thenReturn(mock);
+            assertEquals(intentController.activeModel(modelId), "1");
+        }
     }
 
     @Test
@@ -148,18 +149,19 @@ public class IntentControllerTest {
         when(intentService.getModel(eq(modelId))).thenReturn(model);
         when(intentService.deleteModel(anyString())).thenReturn("1");
 
-        File file=PowerMockito.mock(File.class);
-        IntentController spy = PowerMockito.spy(intentController);
-        when(spy.newFile(anyString())).thenReturn(file);
-        PowerMockito.when(file.exists()).thenReturn(true);
-        PowerMockito.when(file.delete()).thenReturn(true);
+        File file=Mockito.mock(File.class);
+        IntentController spy = Mockito.spy(intentController);
+        Mockito.doReturn(file).when(spy).newFile(anyString());
+        Mockito.when(file.exists()).thenReturn(true);
+        Mockito.when(file.delete()).thenReturn(true);
 
-        HttpResponseResult mock = PowerMockito.mock(HttpResponseResult.class);
-        when(HttpUtil.sendGetRequest(anyString(), any(Map.class))).thenReturn(mock);
-        when(mock.getResultContent()).thenReturn("{}");
+        HttpResponseResult mock = Mockito.mock(HttpResponseResult.class);
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendGetRequest(anyString(), anyMap())).thenReturn(mock);
+            when(mock.getResultContent()).thenReturn("{}");
 
-        assertEquals(spy.deleteModel(modelId), "1");
-
+            assertEquals(spy.deleteModel(modelId), "1");
+        }
     }
 
     @Test
@@ -168,15 +170,19 @@ public class IntentControllerTest {
         body.put("text", "text");
         body.put("modelType", "5gs");
         String respContent = "";
-        HttpResponseResult mock = PowerMockito.mock(HttpResponseResult.class);
-        Mockito.when(HttpUtil.sendPostRequestByJson(anyString(), any(Map.class), anyString())).thenReturn(mock);
-        when(mock.getResultContent()).thenReturn("{'Area':'chengnan'}");
-        when(intentService.calcFieldValue(anyString(), anyString())).thenReturn("Beijing Changping District Chengnan Street");
-        when(intentService.getActiveModelType()).thenReturn("5gs");
-        Map<String, Object> predict = intentController.predict(body);
-        JSONObject jsonObject = new JSONObject(predict);
+        HttpResponseResult mock = Mockito.mock(HttpResponseResult.class);
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendPostRequestByJson(anyString(), anyMap(), anyString()))
+                .thenReturn(mock);
+            when(mock.getResultContent()).thenReturn("{'Area':'chengnan'}");
+            when(intentService.calcFieldValue(anyString(), anyString()))
+                .thenReturn("Beijing Changping District Chengnan Street");
+            when(intentService.getActiveModelType()).thenReturn("5gs");
+            Map<String, Object> predict = intentController.predict(body);
+            JSONObject jsonObject = new JSONObject(predict);
 
-        assertEquals(jsonObject.getString("coverageArea"), "Beijing Changping District Chengnan Street");
+            assertEquals(jsonObject.getString("coverageArea"), "Beijing Changping District Chengnan Street");
+        }
     }
 
     @Test
@@ -187,15 +193,20 @@ public class IntentControllerTest {
         when(intentService.getModelTypeByIntentText(anyString())).thenReturn("5gs");
         when(intentService.getActiveModelType()).thenReturn("5gs");
 
-        HttpResponseResult mock = PowerMockito.mock(HttpResponseResult.class);
-        Mockito.when(HttpUtil.sendPostRequestByJson(anyString(), any(Map.class), anyString())).thenReturn(mock);
-        when(mock.getResultContent()).thenReturn("{'Area':'chengnan'}");
-        when(intentService.calcFieldValue(anyString(), anyString())).thenReturn("Beijing Changping District Chengnan Street");
-        Map<String, Object> predict = intentController.unifyPredict(body);
-        JSONObject jsonObject = new JSONObject(predict);
+        HttpResponseResult mock = Mockito.mock(HttpResponseResult.class);
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendPostRequestByJson(anyString(), anyMap(), anyString()))
+                .thenReturn(mock);
+            when(mock.getResultContent()).thenReturn("{'Area':'chengnan'}");
+            when(intentService.calcFieldValue(anyString(), anyString()))
+                .thenReturn("Beijing Changping District Chengnan Street");
+            Map<String, Object> predict = intentController.unifyPredict(body);
+            JSONObject jsonObject = new JSONObject(predict);
 
-        assertEquals(jsonObject.getString("type"), "5gs");
-        assertEquals(jsonObject.getJSONObject("formData").getString("coverageArea"), "Beijing Changping District Chengnan Street");
+            assertEquals(jsonObject.getString("type"), "5gs");
+            assertEquals(jsonObject.getJSONObject("formData").getString("coverageArea"),
+                "Beijing Changping District Chengnan Street");
+        }
     }
     @Test
     public void unifyPredict_ccvpn_Test() throws ParseException {
@@ -206,17 +217,21 @@ public class IntentControllerTest {
         when(intentService.getActiveModelType()).thenReturn("ccvpn");
 
         HttpResponseResult mock = Mockito.mock(HttpResponseResult.class);
-        Mockito.when(HttpUtil.sendPostRequestByJson(anyString(), any(Map.class), anyString())).thenReturn(mock);
-        when(mock.getResultContent()).thenReturn("{'access point':'','cloud point':'','bandwidth':''}");
-        when(intentInstanceService.formatAccessPoint(anyString())).thenReturn("");
-        when(intentInstanceService.formatCloudPoint(anyString())).thenReturn("");
-        Map<String, Object> predict = intentController.unifyPredict(body);
-        JSONObject jsonObject = new JSONObject(predict);
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendPostRequestByJson(anyString(), anyMap(), anyString()))
+                .thenReturn(mock);
+            when(mock.getResultContent()).thenReturn("{'access point':'','cloud point':'','bandwidth':''}");
+            when(intentInstanceService.formatAccessPoint(anyString())).thenReturn("");
+            when(intentInstanceService.formatCloudPoint(anyString())).thenReturn("");
+            Map<String, Object> predict = intentController.unifyPredict(body);
+            JSONObject jsonObject = new JSONObject(predict);
 
 
-        assertEquals(jsonObject.getString("type"), "ccvpn");
-        Assert.assertNotNull(jsonObject.getJSONObject("formData").getJSONObject("accessPointOne").getString("name"));
-        Assert.assertNotNull(jsonObject.getJSONObject("formData").getString("cloudPointName"));
+            assertEquals(jsonObject.getString("type"), "ccvpn");
+            Assert.assertNotNull(
+                jsonObject.getJSONObject("formData").getJSONObject("accessPointOne").getString("name"));
+            Assert.assertNotNull(jsonObject.getJSONObject("formData").getString("cloudPointName"));
+        }
     }
 
     @Test
@@ -309,8 +324,10 @@ public class IntentControllerTest {
     @Test
     public void loadTest() {
         HttpResponseResult result = Mockito.mock(HttpResponseResult.class);
-        PowerMockito.when(HttpUtil.sendPostRequestByJson(anyString(), any(), anyString())).thenReturn(result);
-        PowerMockito.when(result.getResultContent()).thenReturn("{\"Status\":\"OK\"}");
-        assertEquals(intentService1.load("filename"), "OK");
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendPostRequestByJson(anyString(), any(), anyString())).thenReturn(result);
+            Mockito.when(result.getResultContent()).thenReturn("{\"Status\":\"OK\"}");
+            assertEquals(intentService1.load("filename"), "OK");
+        }
     }
 }

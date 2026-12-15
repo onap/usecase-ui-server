@@ -50,7 +50,7 @@ import org.onap.usecaseui.server.service.lcm.impl.DefaultServiceLcmService;
 import org.onap.usecaseui.server.service.slicingdomain.aai.AAISliceClient;
 import org.onap.usecaseui.server.service.slicingdomain.so.SOSliceClient;
 import org.onap.usecaseui.server.service.slicingdomain.so.bean.SOOperation;
-import org.powermock.api.support.membermodification.MemberModifier;
+import org.springframework.test.util.ReflectionTestUtils;
 import retrofit2.Call;
 
 public class SlicingServiceImplTest {
@@ -68,7 +68,7 @@ public class SlicingServiceImplTest {
         serviceLcmService = mock(DefaultServiceLcmService.class);
         slicingProperties = mock(SlicingProperties.class);
         slicingService = new SlicingServiceImpl(serviceLcmService, aaiSliceClient, soSliceClient, slicingProperties);
-        MemberModifier.field(SlicingServiceImpl.class, "serviceLcmService").set(slicingService , serviceLcmService);
+        ReflectionTestUtils.setField(slicingService, "serviceLcmService", serviceLcmService);
     }
 
     @Test

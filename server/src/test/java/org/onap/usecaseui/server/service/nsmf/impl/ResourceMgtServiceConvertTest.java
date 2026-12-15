@@ -52,7 +52,7 @@ import org.onap.usecaseui.server.service.slicingdomain.aai.bean.AAIServiceRsp;
 import org.onap.usecaseui.server.service.slicingdomain.aai.bean.Relationship;
 import org.onap.usecaseui.server.service.slicingdomain.aai.bean.RelationshipData;
 import org.onap.usecaseui.server.service.slicingdomain.so.SOSliceClient;
-import org.powermock.api.support.membermodification.MemberModifier;
+import org.springframework.test.util.ReflectionTestUtils;
 
 public class ResourceMgtServiceConvertTest {
 
@@ -67,7 +67,7 @@ public class ResourceMgtServiceConvertTest {
         aaiSliceClient = mock(AAISliceClient.class);
         generalConvert = mock(GeneralConvertImpl.class);
         resourceMgtServiceConvert = new ResourceMgtServiceConvert(aaiSliceClient);
-        MemberModifier.field(ResourceMgtServiceConvert.class, "generalConvert").set(resourceMgtServiceConvert , generalConvert);
+        ReflectionTestUtils.setField(resourceMgtServiceConvert, "generalConvert", generalConvert);
     }
 
     @Test

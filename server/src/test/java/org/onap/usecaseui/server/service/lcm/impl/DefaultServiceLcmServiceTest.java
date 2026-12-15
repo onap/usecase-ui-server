@@ -28,7 +28,6 @@ import org.onap.usecaseui.server.service.lcm.domain.so.bean.SaveOrUpdateOperatio
 import org.onap.usecaseui.server.service.lcm.domain.so.bean.ServiceOperation;
 import org.onap.usecaseui.server.service.lcm.domain.so.exceptions.SOException;
 
-import jakarta.persistence.EntityManagerFactory;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
@@ -45,14 +44,12 @@ public class DefaultServiceLcmServiceTest {
 
 	private static final long serialVersionUID = 1L;
 
-    private final EntityManagerFactory entityManagerFactory = mock(EntityManagerFactory.class);
-
 	 ServiceLcmService service = null;
 
 	@Before
 	public void before() throws Exception {
 		SOClient soClient = mock(SOClient.class);
-		service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+		service = new DefaultServiceLcmService(soClient);
 
 	}
 
@@ -68,7 +65,7 @@ public class DefaultServiceLcmServiceTest {
 
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         Assert.assertSame(operation, service.instantiateService(request));
     }
@@ -107,7 +104,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.instantiateService(Mockito.any())).thenReturn(failedCall("SO is not available!"));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.instantiateService(request);
     }
@@ -118,7 +115,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.instantiateService(Mockito.any())).thenReturn(emptyBodyCall());
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.instantiateService(request);
     }
@@ -132,7 +129,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.terminateService(eq(serviceId), Mockito.any())).thenReturn(successfulCall(rsp));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         Assert.assertSame(rsp, service.terminateService(serviceId, request));
     }
@@ -144,7 +141,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.terminateService(eq(serviceId), Mockito.any())).thenReturn(failedCall("SO is not available!"));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.terminateService(serviceId, request);
     }
@@ -156,7 +153,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.terminateService(eq(serviceId), Mockito.any())).thenReturn(emptyBodyCall());
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.terminateService(serviceId, request);
     }
@@ -169,7 +166,7 @@ public class DefaultServiceLcmServiceTest {
         OperationProgressInformation progress = new OperationProgressInformation();
         when(soClient.queryOperationProgress(serviceId, operationId)).thenReturn(successfulCall(progress));
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         Assert.assertSame(progress, service.queryOperationProgress(serviceId, operationId));
     }
@@ -181,7 +178,7 @@ public class DefaultServiceLcmServiceTest {
         String operationId = "1";
         when(soClient.queryOperationProgress(serviceId, operationId)).thenReturn(failedCall("SO is not available!"));
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.queryOperationProgress(serviceId, operationId);
     }
@@ -193,7 +190,7 @@ public class DefaultServiceLcmServiceTest {
         String operationId = "1";
         when(soClient.queryOperationProgress(serviceId, operationId)).thenReturn(emptyBodyCall());
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.queryOperationProgress(serviceId, operationId);
     }
@@ -205,7 +202,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.scaleService(eq(serviceId), Mockito.any())).thenReturn(failedCall("SO is not available!"));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.scaleService(serviceId, request);
     }
@@ -217,7 +214,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.scaleService(eq(serviceId), Mockito.any())).thenReturn(emptyBodyCall());
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.scaleService(serviceId, request);
     }
@@ -231,7 +228,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.scaleService(eq(serviceId), Mockito.any())).thenReturn(successfulCall(rsp));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         Assert.assertSame(rsp, service.scaleService(serviceId, request));
     }
@@ -243,7 +240,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.updateService(eq(serviceId), Mockito.any())).thenReturn(failedCall("SO is not available!"));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.updateService(serviceId, request);
     }
@@ -256,7 +253,7 @@ public class DefaultServiceLcmServiceTest {
         when(soClient.updateService(eq(serviceId), Mockito.any())).thenReturn(emptyBodyCall());
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         service.updateService(serviceId, request);
     }
@@ -264,14 +261,13 @@ public class DefaultServiceLcmServiceTest {
     @Test
     public void itCanUpdateService() throws IOException {
         SOClient soClient = mock(SOClient.class);
-        EntityManagerFactory entityManagerFactory = mock(EntityManagerFactory.class);
         String serviceId = "1";
         SaveOrUpdateOperationRsp rsp = new SaveOrUpdateOperationRsp();
         rsp.setOperationId("1");
         when(soClient.updateService(eq(serviceId), Mockito.any())).thenReturn(successfulCall(rsp));
         HttpServletRequest request = mockRequest();
 
-        ServiceLcmService service = new DefaultServiceLcmService(entityManagerFactory, soClient);
+        ServiceLcmService service = new DefaultServiceLcmService(soClient);
 
         Assert.assertSame(rsp, service.updateService(serviceId, request));
     }

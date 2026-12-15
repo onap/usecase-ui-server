@@ -18,18 +18,17 @@ package org.onap.usecaseui.server.service.impl;
 
 import java.util.ArrayList;
 import java.util.List;
-import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
 import org.hibernate.query.Query;
 import org.hibernate.Session;
-import org.hibernate.SessionFactory;
 import org.onap.usecaseui.server.bean.AlarmsInformation;
 import org.onap.usecaseui.server.bean.maxAndMinTimeBean;
 import org.onap.usecaseui.server.service.AlarmsInformationService;
 import org.onap.usecaseui.server.util.UuiCommonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.stereotype.Service;
 
@@ -41,11 +40,12 @@ import org.springframework.stereotype.Service;
 public class AlarmsInformationServiceImpl implements AlarmsInformationService {
 	private static final Logger logger = LoggerFactory.getLogger(AlarmsInformationServiceImpl.class);
 
-	@Autowired
-	private EntityManagerFactory entityManagerFactory;
+    @PersistenceContext
+    private EntityManager entityManager;
 
-	public Session getSession() {
-		return entityManagerFactory.unwrap(SessionFactory.class).getCurrentSession();}
+    public Session getSession() {
+        return entityManager.unwrap(Session.class);
+    }
 
 	@Override
 	public String saveAlarmsInformation(AlarmsInformation alarmsInformation) {
