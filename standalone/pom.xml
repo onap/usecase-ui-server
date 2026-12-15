@@ -36,6 +36,20 @@
         <dockeroutput>target/version/${usecaseui.version}</dockeroutput>
     </properties>
 
+    <dependencies>
+        <dependency>
+            <groupId>org.onap.usecase-ui.server</groupId>
+            <artifactId>usecase-ui-server</artifactId>
+            <scope>runtime</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+
     <build>
         <finalName>usecse-ui-server</finalName>
         <plugins>
