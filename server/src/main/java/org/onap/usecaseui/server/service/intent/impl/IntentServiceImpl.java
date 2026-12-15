@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.transaction.Transactional;
 
 import com.alibaba.fastjson.JSON;
@@ -50,10 +51,10 @@ public class IntentServiceImpl implements IntentService {
     private static final Logger logger = LoggerFactory.getLogger(IntentServiceImpl.class);
 
     @Autowired
-    private SessionFactory sessionFactory;
+    private EntityManagerFactory entityManagerFactory;
 
     private Session getSession() {
-        return sessionFactory.openSession();
+        return entityManagerFactory.unwrap(SessionFactory.class).openSession();
     }
 
     private final static int MAX_NUMBER_OF_UES = 100000;
@@ -118,30 +119,28 @@ public class IntentServiceImpl implements IntentService {
         return result;
     }
 
-    public String deleteModel(String modelId){
-        Transaction tx = null;
-        String result="0";
-        if(modelId==null || modelId.trim().equals(""))
-            return  result;
-
-        try(Session session = getSession()) {
-            tx = session.beginTransaction();
-
-            IntentModel model = new IntentModel();
-            model.setId(Integer.parseInt(modelId));
-            session.delete(model);
-            tx.commit();
-            logger.info("delete model OK, id=" + modelId);
-
-            result="1";
-        } catch (Exception e) {
-            if(tx!=null){
-                tx.rollback();
-            }
-            logger.error("deleteModel occur exception:"+e);
-
+    @Override
+    public String deleteModel(String modelId) {
+        if (modelId == null || modelId.isBlank()) {
+            return "0";
         }
-        return result;
+
+        try {
+            int id = Integer.parseInt(modelId);
+            int deleted = entityManagerFactory.unwrap(SessionFactory.class).fromTransaction(session ->
+                session.createMutationQuery("delete from IntentModel where id = :id")
+                    .setParameter("id", id)
+                    .executeUpdate());
+            if (deleted == 0) {
+                return "0";
+            }
+
+            logger.info("delete model OK, id={}", id);
+            return "1";
+        } catch (RuntimeException e) {
+            logger.error("Could not delete intent model {}", modelId, e);
+            return "0";
+        }
     }
 
     public IntentModel activeModel(String modelId){

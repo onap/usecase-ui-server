@@ -39,3 +39,13 @@ CREATE TABLE intent_instance (
     business_instance_id VARCHAR(50),
     business_instance VARCHAR(255)
 );
+
+CREATE TABLE intent_model (
+    id SERIAL PRIMARY KEY,
+    model_name VARCHAR(255),
+    file_path VARCHAR(255),
+    create_time VARCHAR(255),
+    size REAL,
+    active INTEGER,
+    model_type INTEGER
+);

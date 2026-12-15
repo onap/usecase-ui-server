@@ -129,6 +129,7 @@ public class IntentInstanceServiceIntegrationTest {
   void setup() {
     SessionFactory sessionFactory = mock(SessionFactory.class);
     Transaction transaction = mock(Transaction.class);
+    when(sessionFactory.unwrap(SessionFactory.class)).thenReturn(sessionFactory);
     when(sessionFactory.openSession()).thenReturn(session);
     when(session.beginTransaction()).thenReturn(transaction);
     @SuppressWarnings("unchecked")

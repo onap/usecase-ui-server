@@ -52,14 +52,16 @@ import org.onap.usecaseui.server.service.intent.config.IntentProperties;
 import org.onap.usecaseui.server.service.lcm.domain.so.bean.OperationProgress;
 import org.onap.usecaseui.server.service.lcm.domain.so.bean.OperationProgressInformation;
 import org.onap.usecaseui.server.service.nsmf.ResourceMgtService;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.api.support.membermodification.MemberModifier;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.powermock.api.mockito.PowerMockito.*;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 import retrofit2.Call;
 import retrofit2.Response;
@@ -102,11 +104,12 @@ public class IntentInstanceServiceImplTest {
 
     @Before
     public void before() throws Exception {
-        MemberModifier.field(IntentInstanceServiceImpl.class, "sessionFactory").set(intentInstanceService , sessionFactory);
-        MemberModifier.field(IntentInstanceServiceImpl.class, "resourceMgtService").set(intentInstanceService , resourceMgtService);
-        MemberModifier.field(IntentInstanceServiceImpl.class, "slicingService").set(intentInstanceService , slicingService);
-        MemberModifier.field(IntentInstanceServiceImpl.class, "intentAaiClient").set(intentInstanceService , intentAaiClient);
-        MemberModifier.field(IntentInstanceServiceImpl.class, "intentSoClient").set(intentInstanceService , intentSoClient);
+        ReflectionTestUtils.setField(intentInstanceService, "entityManagerFactory", sessionFactory);
+        ReflectionTestUtils.setField(intentInstanceService, "resourceMgtService", resourceMgtService);
+        ReflectionTestUtils.setField(intentInstanceService, "slicingService", slicingService);
+        ReflectionTestUtils.setField(intentInstanceService, "intentAaiClient", intentAaiClient);
+        ReflectionTestUtils.setField(intentInstanceService, "intentSoClient", intentSoClient);
+        when(sessionFactory.unwrap(SessionFactory.class)).thenReturn(sessionFactory);
         when(sessionFactory.openSession()).thenReturn(session);
 
         when(intentProperties.getGlobalCustomerId()).thenReturn("someCustomer");
@@ -164,13 +167,13 @@ public class IntentInstanceServiceImplTest {
         instance.setJobId("1");
         instance.setStatus("1");
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         JSONObject body = JSONObject.parseObject("{\"jobId\":\"123\"}");
         Response<JSONObject> response = Response.success(body);
         Mockito.when(intentSoClient.createIntentInstance(any())).thenReturn(mockCall);
         Mockito.when(mockCall.execute()).thenReturn(response);
 
-        IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
+        IntentInstanceServiceImpl spy = Mockito.spy(intentInstanceService);
         doNothing().when(spy).saveIntentInstanceToAAI(isNull(),any(CCVPNInstance.class));
 
         Transaction tx = Mockito.mock(Transaction.class);
@@ -190,13 +193,13 @@ public class IntentInstanceServiceImplTest {
         instance.setJobId("1");
         instance.setStatus("1");
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         JSONObject body = JSONObject.parseObject("{\"jobId\":\"123\"}");
         Response<JSONObject> response = Response.success(body);
         Mockito.when(intentSoClient.createIntentInstance(any())).thenReturn(mockCall);
         Mockito.when(mockCall.execute()).thenReturn(response);
 
-        IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
+        IntentInstanceServiceImpl spy = Mockito.spy(intentInstanceService);
         doThrow(new RuntimeException()).when(spy).saveIntentInstanceToAAI(isNull(),any(CCVPNInstance.class));
 
         assertEquals(spy.createCCVPNInstance(instance), 0);
@@ -255,12 +258,12 @@ public class IntentInstanceServiceImplTest {
         JSONObject operation = new JSONObject();
         operation.put("progress", 100);
         jsonObject.put("operation", operation);
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<JSONObject> response = Response.success(jsonObject);
         Mockito.when(intentSoClient.queryOperationProgress(anyString(),anyString())).thenReturn(mockCall);
         Mockito.when(mockCall.execute()).thenReturn(response);
 
-        IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
+        IntentInstanceServiceImpl spy = Mockito.spy(intentInstanceService);
         doNothing().when(spy).saveIntentInstanceToAAI(anyString(),any(CCVPNInstance.class));
 
         Transaction tx = Mockito.mock(Transaction.class);
@@ -297,12 +300,12 @@ public class IntentInstanceServiceImplTest {
 
         JSONObject jsonObject = new JSONObject();
         jsonObject.put("orchestration-status", "created");
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<JSONObject> response = Response.success(jsonObject);
         Mockito.when(intentAaiClient.getInstanceInfo(anyString())).thenReturn(mockCall);
         Mockito.when(mockCall.execute()).thenReturn(response);
 
-        IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
+        IntentInstanceServiceImpl spy = Mockito.spy(intentInstanceService);
         doNothing().when(spy).saveIntentInstanceToAAI(anyString(),any(CCVPNInstance.class));
 
         Transaction tx = Mockito.mock(Transaction.class);
@@ -333,7 +336,7 @@ public class IntentInstanceServiceImplTest {
         q.add(instance);
         when(query1.list()).thenReturn(q);
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         JSONObject jsonObject = JSONObject.parseObject("{\n" +
                 "    \"service-instance-id\":\"cll-101\",\n" +
                 "    \"service-instance-name\":\"cloud-leased-line-101\",\n" +
@@ -391,7 +394,7 @@ public class IntentInstanceServiceImplTest {
         Mockito.when(intentAaiClient.getInstanceNetworkInfo(any())).thenReturn(mockCall);
         Mockito.when(mockCall.execute()).thenReturn(response);
 
-        Call mockCall1 = PowerMockito.mock(Call.class);
+        Call mockCall1 = Mockito.mock(Call.class);
         JSONObject jsonObject1 = JSONObject.parseObject("{\n" +
                 "    \"network-policy-id\":\"de00a0a0-be2e-4d19-974a-80a2bca6bdf9\",\n" +
                 "    \"network-policy-fqdn\":\"cll-101\",\n" +
@@ -441,7 +444,7 @@ public class IntentInstanceServiceImplTest {
         Mockito.when(intentAaiClient.getInstanceNetworkPolicyInfo(any())).thenReturn(mockCall1);
         Mockito.when(mockCall1.execute()).thenReturn(response1);
 
-        Call mockCall2 = PowerMockito.mock(Call.class);
+        Call mockCall2 = Mockito.mock(Call.class);
         JSONObject jsonObject2 = JSONObject.parseObject("{\n" +
                 "    \"metadatum\":[\n" +
                 "        {\n" +
@@ -646,11 +649,11 @@ public class IntentInstanceServiceImplTest {
         when(query.setParameter(anyString(), anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(instance);
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         when(intentSoClient.deleteIntentInstance(any())).thenReturn(mockCall);
         when(mockCall.execute()).thenReturn(null);
 
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
         doNothing().when(tx).commit();
 
@@ -680,9 +683,9 @@ public class IntentInstanceServiceImplTest {
 
 
 
-        Call mockCall = PowerMockito.mock(Call.class);
-        Transaction tx = PowerMockito.mock(Transaction.class);
-        Serializable save = PowerMockito.mock(Serializable.class);
+        Call mockCall = Mockito.mock(Call.class);
+        Transaction tx = Mockito.mock(Transaction.class);
+        Serializable save = Mockito.mock(Serializable.class);
         intentInstanceService.invalidIntentInstance("1");
     }
 
@@ -699,7 +702,7 @@ public class IntentInstanceServiceImplTest {
         when(query.uniqueResult()).thenReturn(instance);
 
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         JSONObject body = JSONObject.parseObject("{\"jobId\":\"123\"}");
         Response<JSONObject> response = Response.success(body);
         Mockito.when(intentSoClient.createIntentInstance(any())).thenReturn(mockCall);
@@ -718,7 +721,7 @@ public class IntentInstanceServiceImplTest {
     @Test
     public void queryAccessNodeInfo() throws IOException {
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         JSONObject body = JSONObject.parseObject("{\n" +
                 "    \"network-route\": [\n" +
                 "        {\n" +
@@ -822,7 +825,7 @@ public class IntentInstanceServiceImplTest {
     @Test
     public void addCustomerTest() throws IOException {
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<Object> response = Response.error(404, new ResponseBody() {
             @Nullable
             @Override
@@ -861,7 +864,7 @@ public class IntentInstanceServiceImplTest {
     @Test
     public void addSubscriptionTest() throws IOException {
 
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<Object> response = Response.error(404, new ResponseBody() {
             @Nullable
             @Override
@@ -885,7 +888,7 @@ public class IntentInstanceServiceImplTest {
 
         IntentInstanceServiceImpl spy = spy(intentInstanceService);
 
-        Call mockCall2 = PowerMockito.mock(Call.class);
+        Call mockCall2 = Mockito.mock(Call.class);
         when(intentAaiClient.addSubscription(anyString(),anyString(),any())).thenReturn(mockCall2);
 
         spy.addSubscription();
@@ -901,7 +904,7 @@ public class IntentInstanceServiceImplTest {
 
         JSONObject body = new JSONObject();
         body.put("resource-version",123);
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<JSONObject> response = Response.success(body);
         when(intentAaiClient.queryServiceInstance(anyString(),anyString(),anyString())).thenReturn(mockCall);
         when(mockCall.execute()).thenReturn(response);
@@ -910,7 +913,7 @@ public class IntentInstanceServiceImplTest {
         instance.setName("name");
         instance.setInstanceId("id");
 
-        Call mockCall2 = PowerMockito.mock(Call.class);
+        Call mockCall2 = Mockito.mock(Call.class);
         Response<JSONObject> response2 = Response.success(body);
         when(intentAaiClient.saveServiceInstance(anyString(),anyString(),anyString(),any())).thenReturn(mockCall2);
         when(mockCall2.execute()).thenReturn(response2);
@@ -928,12 +931,12 @@ public class IntentInstanceServiceImplTest {
 
         JSONObject body = new JSONObject();
         body.put("resource-version",123);
-        Call mockCall = PowerMockito.mock(Call.class);
+        Call mockCall = Mockito.mock(Call.class);
         Response<JSONObject> response = Response.success(body);
         when(intentAaiClient.queryServiceInstance(anyString(),anyString(),anyString())).thenReturn(mockCall);
         when(mockCall.execute()).thenReturn(response);
 
-        Call mockCall2 = PowerMockito.mock(Call.class);
+        Call mockCall2 = Mockito.mock(Call.class);
         Response<JSONObject> response2 = Response.success(body);
         when(intentAaiClient.deleteServiceInstance(anyString(),anyString(),anyString(),anyString())).thenReturn(mockCall2);
         when(mockCall2.execute()).thenReturn(response2);
@@ -947,7 +950,7 @@ public class IntentInstanceServiceImplTest {
         Map<String, Object> body = new HashMap<>();
         body.put("intentContent", "this is intent content");
         body.put("name", "this is name");
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
 
         Serializable save = Mockito.mock(Serializable.class);
@@ -966,7 +969,7 @@ public class IntentInstanceServiceImplTest {
 
         Map<String, Object> body = new HashMap<>();
         body.put("slicing_order_info", slicingOrderInfo);
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
 
         Serializable save = Mockito.mock(Serializable.class);
@@ -985,7 +988,7 @@ public class IntentInstanceServiceImplTest {
 
         Map<String, Object> body = new HashMap<>();
         body.put("slicing_order_info", slicingOrderInfo);
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
 
         when(session.save(any(IntentInstance.class))).thenThrow(new RuntimeException());
@@ -1005,14 +1008,14 @@ public class IntentInstanceServiceImplTest {
         instance.setIntentSource(IntentConstant.MODEL_TYPE_CCVPN);
         instance.setBusinessInstanceId("1");
 
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery(anyString())).thenReturn(query);
         when(query.setParameter("id", 1)).thenReturn(query);
         when(query.uniqueResult()).thenReturn(instance);
 
         doNothing().when(spy).deleteIntentInstance(anyString());
 
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
         doNothing().when(session).delete(any());
         doNothing().when(tx).commit();
@@ -1032,7 +1035,7 @@ public class IntentInstanceServiceImplTest {
         instance.setIntentSource(IntentConstant.MODEL_TYPE_5GS);
         instance.setBusinessInstanceId("1");
 
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery(anyString())).thenReturn(query);
         when(query.setParameter("id", 1)).thenReturn(query);
         when(query.uniqueResult()).thenReturn(instance);
@@ -1040,7 +1043,7 @@ public class IntentInstanceServiceImplTest {
         ServiceResult serviceResult = new ServiceResult();
         when(resourceMgtService.terminateSlicingService(anyString())).thenReturn(serviceResult);
 
-        Transaction tx = PowerMockito.mock(Transaction.class);
+        Transaction tx = Mockito.mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(tx);
         doNothing().when(session).delete(any());
         doNothing().when(tx).commit();
@@ -1073,7 +1076,7 @@ public class IntentInstanceServiceImplTest {
         IntentInstanceServiceImpl spy = spy(intentInstanceService);
         doReturn(2).when(spy).getIntentInstanceAllCount();
 
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery("from IntentInstance order by id")).thenReturn(query);
         when(query.setFirstResult(anyInt())).thenReturn(query);
         when(query.setMaxResults(anyInt())).thenReturn(query);
@@ -1116,7 +1119,7 @@ public class IntentInstanceServiceImplTest {
     @Test
     public void getIntentInstanceAllCountTest() {
 
-        Query query = PowerMockito.mock(Query.class);
+        Query query = Mockito.mock(Query.class);
         when(session.createQuery("select count(*) from IntentInstance")).thenReturn(query);
         when(query.uniqueResult()).thenReturn(2L);
 
@@ -1146,7 +1149,7 @@ public class IntentInstanceServiceImplTest {
         when(query.setParameter(anyString(), anyString())).thenReturn(query);
         when(query.uniqueResult()).thenReturn(ccvpnInstance);
 
-        IntentInstanceServiceImpl spy = PowerMockito.spy(intentInstanceService);
+        IntentInstanceServiceImpl spy = Mockito.spy(intentInstanceService);
         doNothing().when(spy).saveIntentInstanceToAAI(anyString(),any(CCVPNInstance.class));
 
         Transaction tx = Mockito.mock(Transaction.class);

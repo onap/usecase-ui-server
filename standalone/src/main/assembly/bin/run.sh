@@ -28,4 +28,4 @@ jar_path="$main_path/usecase-ui-server.jar"
 echo @jar_path@ $jar_path
 
 echo "Starting usecase-ui-server..."
-$JAVA_PATH $JAVA_OPTS -classpath $jar_path -jar $jar_path $SPRING_OPTS
+exec "$JAVA_PATH" $JAVA_OPTS -classpath "$jar_path" -jar "$jar_path" $SPRING_OPTS

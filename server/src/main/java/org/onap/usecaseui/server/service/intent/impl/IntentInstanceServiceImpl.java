@@ -22,6 +22,7 @@ package org.onap.usecaseui.server.service.intent.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.hibernate.query.Query;
@@ -89,15 +90,17 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
     private final SlicingService slicingService;
     private final IntentAaiClient intentAaiClient;
     private final IntentSoClient intentSoClient;
-    private final SessionFactory sessionFactory;
+    private final EntityManagerFactory entityManagerFactory;
     private final ResourceMgtService resourceMgtService;
     private final IntentProperties intentProperties;
 
-    public IntentInstanceServiceImpl(SlicingService slicingService, IntentAaiClient intentAaiClient, IntentSoClient intentSoClient, SessionFactory sessionFactory, ResourceMgtService resourceMgtService, IntentProperties intentProperties) {
+    public IntentInstanceServiceImpl(SlicingService slicingService, IntentAaiClient intentAaiClient,
+            IntentSoClient intentSoClient, EntityManagerFactory entityManagerFactory,
+            ResourceMgtService resourceMgtService, IntentProperties intentProperties) {
         this.slicingService = slicingService;
         this.intentAaiClient = intentAaiClient;
         this.intentSoClient = intentSoClient;
-        this.sessionFactory = sessionFactory;
+        this.entityManagerFactory = entityManagerFactory;
         this.resourceMgtService = resourceMgtService;
         this.intentProperties = defaultPropertiesFromFile(intentProperties);
     }
@@ -119,7 +122,7 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
     }
 
     private Session getSession() {
-        return sessionFactory.openSession();
+        return entityManagerFactory.unwrap(SessionFactory.class).openSession();
     }
 
     @Override

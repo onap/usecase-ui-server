@@ -34,7 +34,6 @@ import org.onap.usecaseui.server.service.AlarmsHeaderService;
 import org.onap.usecaseui.server.service.AlarmsInformationService;
 import org.onap.usecaseui.server.util.Page;
 import org.onap.usecaseui.server.wrapper.AlarmWrapper;
-import org.powermock.api.support.membermodification.MemberModifier;
 
 public class AlarmControllerTest {
 

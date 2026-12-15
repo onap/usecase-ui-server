@@ -34,17 +34,20 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
@@ -54,17 +57,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.onap.usecaseui.server.bean.ServiceInstanceOperations;
+import org.onap.usecaseui.server.service.lcm.ServiceLcmService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.wiremock.spring.EnableWireMock;
 import org.wiremock.spring.InjectWireMock;
 
@@ -111,6 +120,15 @@ class UuiServerHttpIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private ApplicationContext applicationContext;
+
+    @Autowired
+    private ServiceLcmService serviceLcmService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @InjectWireMock("wiremock")
     private WireMockServer downstream;
 
@@ -139,6 +157,54 @@ class UuiServerHttpIntegrationTest {
     @AfterEach
     void verifyDownstreamRequestsMatched() {
         downstream.checkForUnmatchedRequests();
+    }
+
+    @Test
+    void commitsAndRollsBackTransactionBoundOperationWrites() {
+        String countOperations = "SELECT count(*) FROM service_instance_operations WHERE operation_id = ?";
+        ServiceInstanceOperations committed = new ServiceInstanceOperations(
+            "transaction-service", "committed-operation", "1001", "0", null, "2026-01-01 10:00:00", null);
+        ServiceInstanceOperations reverted = new ServiceInstanceOperations(
+            "transaction-service", "reverted-operation", "1001", "0", null, "2026-01-01 10:00:00", null);
+
+        serviceLcmService.saveOrUpdateServiceInstanceOperation(committed);
+
+        assertThat(jdbc.queryForObject(countOperations, Long.class, "committed-operation")).isEqualTo(1L);
+
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            serviceLcmService.saveOrUpdateServiceInstanceOperation(reverted);
+            assertThat(jdbc.queryForObject(countOperations, Long.class, "reverted-operation")).isEqualTo(1L);
+            throw new IllegalStateException("force rollback");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("force rollback");
+
+        assertThat(jdbc.queryForObject(countOperations, Long.class, "reverted-operation")).isZero();
+        assertThat(applicationContext.getBeansOfType(EntityManagerFactory.class))
+            .containsOnlyKeys("entityManagerFactory");
+        assertThat(applicationContext.getBeansOfType(PlatformTransactionManager.class))
+            .containsOnlyKeys("transactionManager");
+        assertThat(transactionManager).isInstanceOfSatisfying(JpaTransactionManager.class,
+            manager -> assertThat(manager.getEntityManagerFactory())
+                .isSameAs(applicationContext.getBean(EntityManagerFactory.class)));
+    }
+
+    @Test
+    void deletesExistingIntentModel() {
+        String modelName = "http-delete-" + UUID.randomUUID() + ".zip";
+        Integer modelId = jdbc.queryForObject(
+            "INSERT INTO intent_model (model_name) VALUES (?) RETURNING id", Integer.class, modelName);
+
+        String endpoint = "/intent/deleteModel?modelId={id}";
+        ResponseEntity<String> response = http.exchange(endpoint, HttpMethod.DELETE, null, String.class, modelId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isEqualTo("1");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM intent_model WHERE id = ?", Long.class, modelId))
+            .isZero();
+
+        ResponseEntity<String> retry = http.exchange(endpoint, HttpMethod.DELETE, null, String.class, modelId);
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(retry.getBody()).isEqualTo("0");
     }
 
     @Test
