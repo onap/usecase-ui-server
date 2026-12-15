@@ -496,6 +496,15 @@ public class IntentController {
         return "ok";
     }
     @IntentResponseBody
+    @DeleteMapping(value = "/deleteIntentInstance/confirmed", produces = "application/json")
+    public Object confirmIntentInstanceDeletion(@RequestParam String instanceId,
+            @RequestParam(required = false) Integer attempt,
+            @RequestHeader(value = "X-Intent-Delete-Timeout-Ms", defaultValue = "10000") long timeoutMillis)
+            throws IOException {
+        return intentInstanceService.confirmIntentInstanceDeletion(instanceId, attempt, timeoutMillis);
+    }
+
+    @IntentResponseBody
     @ResponseBody
     @PostMapping(value = {"/activeIntentInstance"}, consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = "application/json; charset=utf-8")

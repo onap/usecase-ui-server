@@ -19,6 +19,8 @@ package org.onap.usecaseui.server;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.jsonResponse;
@@ -29,6 +31,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.put;
 import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,6 +56,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -262,5 +267,57 @@ class UuiServerHttpIntegrationTest {
             .containsEntry("intent_content", "Connect the access node to the cloud node")
             .containsEntry("business_instance", "Test CCVPN")
             .containsEntry("intent_source", 1);
+    }
+
+    @Test
+    void keepsCcvpnInstanceUntilTheSameSoRequestCompletes() {
+        String id = "intent-delete";
+        String resourceId = "cll-intent-delete";
+        jdbc.update("""
+                INSERT INTO ccvpn_instance (instance_id, resource_instance_id, progress, access_point_one_band_width)
+                VALUES (?, ?, 100, 100)
+                """, id, resourceId);
+        String soDelete = "/onap/so/infra/serviceIntent/v1/delete";
+        downstream.stubFor(get(urlPathMatching("/onap/so/infra/orchestrationRequests/v7/[^/]+"))
+                .atPriority(10).willReturn(aResponse().withStatus(404)));
+        downstream.stubFor(delete(urlEqualTo(soDelete))
+                .withRequestBody(matchingJsonPath("$.serviceInstanceID", equalTo(resourceId)))
+                .willReturn(jsonResponse("{}", 202)));
+        downstream.stubFor(get(urlEqualTo(AAI_CUSTOMERS
+                + "test-customer/service-subscriptions/service-subscription/test-subscription"
+                + "/service-instances/service-instance/IBN-" + id)).willReturn(aResponse().withStatus(404)));
+
+        String endpoint = "/intent/deleteIntentInstance/confirmed?instanceId=" + id;
+        JsonNode started = http.exchange(endpoint, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(started.at("/data/status").asText()).isEqualTo("pending");
+        String requestId = jdbc.queryForObject(
+                "SELECT job_id FROM ccvpn_instance WHERE instance_id = ?", String.class, id);
+        assertThat(java.util.UUID.fromString(requestId)).isNotNull();
+        String orchestration = "/onap/so/infra/orchestrationRequests/v7/" + requestId;
+        String scenario = "SO CCVPN teardown";
+        downstream.stubFor(get(urlEqualTo(orchestration)).inScenario(scenario).whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(404)).willSetStateTo("Completed"));
+        downstream.stubFor(get(urlEqualTo(orchestration)).inScenario(scenario).whenScenarioStateIs("Completed")
+                .willReturn(jsonResponse("""
+                        {"request":{"requestStatus":{"requestState":"Complete"}}}
+                        """, 200)));
+        int attempt = started.at("/data/attempt").asInt();
+        JsonNode pending = http.exchange(endpoint + "&attempt=" + attempt, HttpMethod.DELETE, null, JsonNode.class)
+                .getBody();
+        assertThat(pending.at("/data/status").asText()).isEqualTo("pending");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM ccvpn_instance WHERE delete_state = 4 AND instance_id = ?", Integer.class, id))
+                .isEqualTo(1);
+
+        JsonNode deleted = http.exchange(endpoint, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(deleted.at("/data").asText()).isEqualTo("deleted");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM ccvpn_instance WHERE delete_state = 0 AND instance_id = ?", Integer.class, id))
+                .isZero();
+        JsonNode retry = http.exchange(endpoint, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(retry.at("/data").asText()).isEqualTo("already-absent");
+        downstream.verify(1, deleteRequestedFor(urlEqualTo(soDelete))
+                .withHeader("X-ONAP-RequestID", equalTo(requestId)));
+        downstream.verify(1, deleteRequestedFor(urlEqualTo(soDelete)));
     }
 }

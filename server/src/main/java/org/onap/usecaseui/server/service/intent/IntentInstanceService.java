@@ -38,6 +38,8 @@ public interface IntentInstanceService {
 
     void deleteIntentInstance(String instanceId);
 
+    Object confirmIntentInstanceDeletion(String instanceId, Integer attempt, long timeoutMillis) throws IOException;
+
     void activeIntentInstance(String instanceId);
 
     void invalidIntentInstance(String instanceId);
