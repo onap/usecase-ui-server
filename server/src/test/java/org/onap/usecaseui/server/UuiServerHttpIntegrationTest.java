@@ -284,8 +284,6 @@ class UuiServerHttpIntegrationTest {
                 VALUES (?, ?, 100, 100)
                 """, id, resourceId);
         String soDelete = "/onap/so/infra/serviceIntent/v1/delete";
-        downstream.stubFor(get(urlPathMatching("/onap/so/infra/orchestrationRequests/v7/[^/]+"))
-                .atPriority(10).willReturn(aResponse().withStatus(404)));
         downstream.stubFor(delete(urlEqualTo(soDelete))
                 .withRequestBody(matchingJsonPath("$.serviceInstanceID", equalTo(resourceId)))
                 .willReturn(jsonResponse("""
@@ -306,11 +304,7 @@ class UuiServerHttpIntegrationTest {
         String requestId = jdbc.queryForObject(
                 "SELECT job_id FROM ccvpn_instance WHERE instance_id = ?", String.class, id);
         assertThat(java.util.UUID.fromString(requestId)).isNotNull();
-        String orchestration = "/onap/so/infra/orchestrationRequests/v7/" + requestId;
         String operation = "/onap/so/infra/e2eServiceInstances/v3/" + resourceId + "/operations/" + requestId;
-        downstream.stubFor(get(urlEqualTo(orchestration)).willReturn(jsonResponse("""
-                {"request":{"requestStatus":{"requestState":"Complete"}}}
-                """, 200)));
         downstream.stubFor(get(urlEqualTo(operation)).atPriority(10).willReturn(aResponse().withStatus(204)));
 
         String confirmed = endpoint + "/confirmed?instanceId=" + id;

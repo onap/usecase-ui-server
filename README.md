@@ -19,15 +19,17 @@ with `instanceId` to start or resume teardown. A pending response carries an
 `attempt` value to pass on status polls. Only `deleted` or `already-absent`
 confirms completion.
 
-Deploy the SO workflow that uses the caller's request ID as the CLL deletion
-operation ID before deploying this UUI version. UUI polls the SO operation
+Deploy the companion SO change to all Camunda and RequestDB adapter replicas
+before upgrading the SO API handler. Deploy this UUI version after the SO API
+handler rollout completes. UUI polls the SO operation
 by resource ID and operation ID and waits for its `finished` result before
 cleaning up the UUI inventory. Both DELETE routes keep the same request ID
 and use the same durable teardown state. A scheduled task resumes pending
 teardowns, including those started by callers of the asynchronous legacy route.
 
-UUI can replay the same request ID when SO has no record of it within the
-first hour. Keep SO's active request history longer than that window. If the
-request and operation are missing after the window, reconcile the SO resource
-and request ID before clearing the UUI deletion state. Provision new CCVPN
+UUI can replay the same request ID within the first hour when the operation
+is unavailable. SO schedules at most one workflow for that ID. Keep the SO
+request and dispatch records longer than the replay window. If the operation
+is unavailable after the window, reconcile the SO resource and request ID
+before clearing the UUI deletion state. Provision new CCVPN
 instances with new IDs and reconcile any existing duplicate IDs before deletion.

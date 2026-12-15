@@ -550,14 +550,7 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
                 CCVPNInstance instance = lockCcvpnForDeletion(session, instanceId, deadline);
                 if (instance.getId() == step.rowId() && instance.getDeleteState() == SO_DELETION_REQUESTED
                         && submission.requestId().equals(instance.getJobId())) {
-                    Response<JSONObject> current = executeBefore(
-                            intentSoClient.queryIntentDeletion(submission.requestId()), deadline);
-                    if (current.code() == 404) {
-                        submitToSO(submission, deadline);
-                    } else if (!current.isSuccessful()) {
-                        throw new IOException("SO deletion lookup returned HTTP " + current.code()
-                                + " for request " + submission.requestId());
-                    }
+                    submitToSO(submission, deadline);
                 }
                 transaction.commit();
             } catch (IOException | RuntimeException e) {
@@ -576,11 +569,6 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
                 throw new IOException("SO did not use the CCVPN request ID as the deletion operation ID: "
                         + submission.requestId());
             }
-            return;
-        }
-        String error = submitted.errorBody() == null ? "" : submitted.errorBody().string();
-        if (submitted.code() == 400 && error.contains(submission.requestId())
-                && error.contains("already exists in the RequestDB")) {
             return;
         }
         throw new IOException("SO rejected CCVPN deletion with HTTP " + submitted.code()
@@ -689,7 +677,7 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         Response<JSONObject> report = executeBefore(
                 intentSoClient.queryIntentDeletionOperation(resourceId, requestId), deadline);
         if (report.code() == 204 || report.code() == 404) {
-            return recoverMissingSoOperation(instance, mode, deadline);
+            return recoverMissingSoOperation(instance, mode);
         }
         if (!report.isSuccessful() || report.body() == null) {
             throw new IOException("SO deletion operation returned HTTP " + report.code() + " for request " + requestId);
@@ -714,17 +702,8 @@ public class IntentInstanceServiceImpl implements IntentInstanceService {
         return new DeletionStep(rowId, "pending");
     }
 
-    private DeletionStep recoverMissingSoOperation(CCVPNInstance instance, DeletionMode mode, long deadline)
-            throws IOException {
+    private DeletionStep recoverMissingSoOperation(CCVPNInstance instance, DeletionMode mode) throws IOException {
         String requestId = instance.getJobId();
-        Response<JSONObject> request = executeBefore(intentSoClient.queryIntentDeletion(requestId), deadline);
-        if (request.isSuccessful()) {
-            // The orchestration record is useful for deduplication. It does not report the CLL outcome.
-            return new DeletionStep(instance.getId(), "pending");
-        }
-        if (request.code() != 404) {
-            throw new IOException("SO deletion lookup returned HTTP " + request.code() + " for request " + requestId);
-        }
         UUID reserved = UUID.fromString(requestId);
         long age = System.currentTimeMillis() - (reserved.getMostSignificantBits() >>> 16);
         if (reserved.version() != 7 || age < 0 || age >= SO_DELETE_REPLAY_WINDOW_MS) {
