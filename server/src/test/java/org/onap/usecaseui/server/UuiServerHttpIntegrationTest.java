@@ -1,0 +1,237 @@
+/*
+ * Copyright (C) 2026 Deutsche Telekom AG and others. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.onap.usecaseui.server;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.jsonResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.put;
+import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.wiremock.spring.EnableWireMock;
+import org.wiremock.spring.InjectWireMock;
+
+@SpringBootTest(classes = UuiServerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {
+        "uui-server.client.aai.baseUrl=${wiremock.server.baseUrl}",
+        "uui-server.client.aai.apiVersion=v29",
+        "uui-server.client.aai.username=test-aai",
+        "uui-server.client.aai.password=test-aai",
+        "uui-server.client.so.baseUrl=${wiremock.server.baseUrl}",
+        "uui-server.client.so.username=test-so",
+        "uui-server.client.so.password=test-so",
+        "uui-server.client.sdc.base-url=${wiremock.server.baseUrl}",
+        "uui-server.client.sdc.username=test-sdc",
+        "uui-server.client.sdc.password=test-sdc",
+        "uui-server.slicing.service-invariant-uuid=someServiceInvariantUuid",
+        "uui-server.slicing.service-uuid=someServiceUuid",
+        "uui-server.slicing.global-subscriber-id=someGlobalSubscriberId",
+        "uui-server.slicing.service-type=someServiceType",
+        "uui-server.ccvpn.globalCustomerId=test-customer",
+        "uui-server.ccvpn.serviceType=test-subscription",
+        "intents.scheduledTask.enabled=false",
+        "management.tracing.enabled=false"
+    })
+@EnableWireMock
+@Testcontainers(disabledWithoutDocker = true)
+class UuiServerHttpIntegrationTest {
+
+    private static final String SLICING_API = "/uui-slicing/csmf/5gSlicing";
+    private static final String SO_SLICING = "/onap/so/infra/e2eServiceInstances/v3";
+    private static final String SO_INTENT = "/so/infra/serviceIntent/v1/create";
+    private static final String AAI_CUSTOMERS = "/aai/v29/business/customers/customer/";
+    private static final Map<String, Object> SLICING_ORDER = Map.of(
+        "slicing_order_info", Map.of("latency", 10, "maxNumberofUEs", 10));
+
+    @Container
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
+        .withInitScript("db/http-integration.sql");
+
+    @Autowired
+    private TestRestTemplate http;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @InjectWireMock("wiremock")
+    private WireMockServer downstream;
+
+    @DynamicPropertySource
+    static void configureDataSource(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        properties.add("spring.datasource.username", POSTGRES::getUsername);
+        properties.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @BeforeEach
+    void resetDownstream() {
+        downstream.resetAll();
+    }
+
+    @Test
+    void createsSlicingOrder() throws IOException {
+        String expectedRequest;
+        try (InputStream request = new ClassPathResource("__files/requests/submitOrdersRequest.json")
+                .getInputStream()) {
+            expectedRequest = new String(request.readAllBytes(), UTF_8);
+        }
+        downstream.stubFor(post(urlEqualTo(SO_SLICING))
+            .withBasicAuth("test-so", "test-so")
+            .withHeader("X-FromAppId", equalTo("onap-cli"))
+            .withRequestBody(equalToJson(expectedRequest))
+            .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                .withBodyFile("submitOrdersResponse.json")));
+
+        ResponseEntity<JsonNode> response = http.postForEntity(SLICING_API, SLICING_ORDER, JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode body = response.getBody();
+        assertThat(body.requiredAt("/result_header/result_code").asText()).isEqualTo("200");
+        assertThat(body.requiredAt("/result_body/service_id").asText()).isEqualTo("someServiceId");
+        assertThat(body.requiredAt("/result_body/operation_id").asText()).isEqualTo("someOperationId");
+        downstream.verify(1, postRequestedFor(urlEqualTo(SO_SLICING)));
+    }
+
+    @Test
+    void reportsSlicingOrderCreationFailureWhenSoRejectsTheRequest() {
+        downstream.stubFor(post(urlEqualTo(SO_SLICING)).willReturn(aResponse().withStatus(503)));
+
+        ResponseEntity<JsonNode> response = http.postForEntity(SLICING_API, SLICING_ORDER, JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode body = response.getBody();
+        assertThat(body.requiredAt("/result_header/result_code").asText()).isEqualTo("500");
+        assertThat(body.requiredAt("/result_header/result_message").asText())
+            .isEqualTo("5G slicing order created failed.");
+        downstream.verify(1, postRequestedFor(urlEqualTo(SO_SLICING)));
+    }
+
+    @Test
+    void includesOperationProgressInSlicingOrderList() {
+        String aaiOrders = AAI_CUSTOMERS + "5GCustomer/service-subscriptions/service-subscription/5G/service-instances";
+        downstream.stubFor(get(urlPathEqualTo(aaiOrders))
+            .withQueryParam("service-role", equalTo("communication-service"))
+            .willReturn(jsonResponse("""
+                {"service-instance": [{"service-instance-id": "slice-1", "service-instance-name": "Test slice",
+                  "orchestration-status": "Assigned"}]}
+                """, 200)));
+        jdbc.update("""
+            INSERT INTO service_instance_operations (service_instance_id, operation_id, start_time)
+            VALUES (?, ?, ?)
+            """, "slice-1", "operation-1", "2026-01-01 10:00:00");
+        String soProgress = SO_SLICING + "/slice-1/operations/operation-1";
+        downstream.stubFor(get(urlEqualTo(soProgress)).willReturn(jsonResponse("""
+            {"operation": {"operation": "create", "result": "success", "progress": 100}}
+            """, 200)));
+
+        ResponseEntity<JsonNode> response = http.getForEntity(
+            SLICING_API + "/orders/status/all/pageNo/1/pageSize/10", JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode body = response.getBody();
+        assertThat(body.requiredAt("/result_header/result_code").asText()).isEqualTo("200");
+        assertThat(body.requiredAt("/result_body/record_number").asInt()).isEqualTo(1);
+        JsonNode order = body.requiredAt("/result_body/slicing_order_list/0");
+        assertThat(order.required("order_id").asText()).isEqualTo("slice-1");
+        assertThat(order.required("last_operation_type").asText()).isEqualTo("create");
+        assertThat(order.required("last_operation_progress").asText()).isEqualTo("100");
+        downstream.verify(1, getRequestedFor(urlPathEqualTo(aaiOrders)));
+        downstream.verify(1, getRequestedFor(urlEqualTo(soProgress)));
+    }
+
+    @Test
+    void createsAndPersistsCcvpnIntentInstance() {
+        String aaiCustomer = AAI_CUSTOMERS + "test-customer";
+        String aaiSubscription = aaiCustomer + "/service-subscriptions/service-subscription/test-subscription";
+        String aaiInstance = aaiSubscription + "/service-instances/service-instance/IBN-intent-1";
+        downstream.stubFor(post(urlEqualTo(SO_INTENT))
+            .withBasicAuth("test-so", "test-so")
+            .withRequestBody(matchingJsonPath("$.name", equalTo("Test CCVPN")))
+            .withRequestBody(matchingJsonPath("$.additionalProperties.serviceInstanceID", equalTo("cll-intent-1")))
+            .willReturn(jsonResponse("""
+                {"jobId": "job-1"}
+                """, 200)));
+        downstream.stubFor(get(urlEqualTo(aaiCustomer)).willReturn(jsonResponse("{}", 200)));
+        downstream.stubFor(get(urlEqualTo(aaiSubscription)).willReturn(jsonResponse("{}", 200)));
+        downstream.stubFor(put(urlEqualTo(aaiInstance))
+            .withBasicAuth("test-aai", "test-aai")
+            .withRequestBody(matchingJsonPath("$.service-instance-id", equalTo("IBN-intent-1")))
+            .withRequestBody(matchingJsonPath("$.bandwidth-total", equalTo("100")))
+            .willReturn(aResponse().withStatus(204)));
+
+        ResponseEntity<JsonNode> response = http.postForEntity("/intent/createIntentInstance", Map.of(
+            "instanceId", "intent-1",
+            "name", "Test CCVPN",
+            "lineNum", "1",
+            "cloudPointName", "cloud-node",
+            "intentContent", "Connect the access node to the cloud node",
+            "accessPointOne", Map.of("name", "access-node", "bandwidth", 100)
+        ), JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode body = response.getBody();
+        assertThat(body.required("code").asInt()).isEqualTo(200);
+        assertThat(body.required("data").asText()).isEqualTo("OK");
+        downstream.verify(1, postRequestedFor(urlEqualTo(SO_INTENT)));
+        downstream.verify(1, getRequestedFor(urlEqualTo(aaiCustomer)));
+        downstream.verify(1, getRequestedFor(urlEqualTo(aaiSubscription)));
+        downstream.verify(1, putRequestedFor(urlEqualTo(aaiInstance)));
+        assertThat(jdbc.queryForMap("""
+            SELECT job_id, resource_instance_id, access_point_one_band_width
+            FROM ccvpn_instance WHERE instance_id = ?
+            """, "intent-1"))
+            .containsEntry("job_id", "job-1")
+            .containsEntry("resource_instance_id", "cll-intent-1")
+            .containsEntry("access_point_one_band_width", 100);
+        assertThat(jdbc.queryForMap("""
+            SELECT intent_content, business_instance, intent_source
+            FROM intent_instance WHERE business_instance_id = ?
+            """, "intent-1"))
+            .containsEntry("intent_content", "Connect the access node to the cloud node")
+            .containsEntry("business_instance", "Test CCVPN")
+            .containsEntry("intent_source", 1);
+    }
+}
