@@ -15,17 +15,18 @@
 # limitations under the License.
 #
 
-main_path="/home/uui"
-echo @main_path@ $main_path
+cd "$(dirname "$0")/.." || exit 1
 
+if [ -n "${MAX_RAM_PERCENTAGE:-}" ]; then
+    set -- "-XX:MaxRAMPercentage=$MAX_RAM_PERCENTAGE"
+else
+    set -- -Xms50m -Xmx128m
+fi
 
-JAVA_PATH="$JAVA_HOME/bin/java"
-JAVA_OPTS="-Xms50m -Xmx128m"
-echo @JAVA_PATH@ $JAVA_PATH
-echo @JAVA_OPTS@ $JAVA_OPTS
+java=java
+if [ -n "${JAVA_HOME:-}" ]; then
+    java="$JAVA_HOME/bin/java"
+fi
 
-jar_path="$main_path/usecase-ui-server.jar"
-echo @jar_path@ $jar_path
-
-echo "Starting usecase-ui-server..."
-exec "$JAVA_PATH" $JAVA_OPTS -classpath "$jar_path" -jar "$jar_path" $SPRING_OPTS
+# Keep word splitting for the space-separated Spring arguments supplied by the chart.
+exec "$java" "$@" -jar usecase-ui-server.jar ${SPRING_OPTS:-}

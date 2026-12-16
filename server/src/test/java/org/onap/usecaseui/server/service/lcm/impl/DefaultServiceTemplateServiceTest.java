@@ -43,6 +43,7 @@ import org.openecomp.sdc.toscaparser.api.parameters.Input;
 import retrofit2.Call;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.*;
 
 import static org.mockito.ArgumentMatchers.anyString;
@@ -107,7 +108,7 @@ public class DefaultServiceTemplateServiceTest {
 
             @Override
             protected void downloadFile(String templateUrl, String toPath) throws IOException {
-                // download successfully...
+                Assert.assertEquals(Path.of("cache", uuid + ".csar").toAbsolutePath().toString(), toPath);
             }
 
             @Override
