@@ -31,6 +31,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.onap.usecaseui.server.bean.HttpResponseResult;
 import org.onap.usecaseui.server.bean.intent.CCVPNInstance;
 import org.onap.usecaseui.server.bean.intent.IntentModel;
+import org.onap.usecaseui.server.constant.IntentConstant;
 import org.onap.usecaseui.server.service.intent.IntentInstanceService;
 import org.onap.usecaseui.server.service.intent.impl.IntentServiceImpl;
 import org.onap.usecaseui.server.util.HttpUtil;
@@ -43,6 +44,7 @@ import jakarta.annotation.Resource;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -107,6 +109,10 @@ public class IntentControllerTest {
                 .thenReturn("ok");
             when(intentService.addModel(any(IntentModel.class))).thenReturn("1");
             assertEquals(spy.uploadModel(file, "5gs"), "1");
+            String filePath = Path.of("upload", "filename.zip").toAbsolutePath().toString();
+            Mockito.verify(intentService).addModel(Mockito.argThat(model -> filePath.equals(model.getFilePath())));
+            upload.verify(() -> UploadFileUtil.formUpload(anyString(), isNull(),
+                    eq(Map.of("file", filePath)), isNull()));
         }
     }
     @Test
@@ -146,6 +152,7 @@ public class IntentControllerTest {
         String modelId = "1";
         IntentModel model = new IntentModel();
         model.setModelName("filename.zip");
+        model.setFilePath("/home/uui/upload/filename.zip");
         when(intentService.getModel(eq(modelId))).thenReturn(model);
         when(intentService.deleteModel(anyString())).thenReturn("1");
 
@@ -161,6 +168,35 @@ public class IntentControllerTest {
             when(mock.getResultContent()).thenReturn("{}");
 
             assertEquals(spy.deleteModel(modelId), "1");
+            Mockito.verify(spy).newFile(Path.of("upload", "filename.zip").toAbsolutePath().toString());
+        }
+    }
+
+    @Test
+    public void deleteModelCleansUpNlpWhenLocalArchiveIsMissing() {
+        String modelId = "1";
+        String fileName = "legacy-model.zip";
+        IntentModel model = new IntentModel();
+        model.setModelName(fileName);
+        model.setFilePath("/home/uui/upload/" + fileName);
+        when(intentService.getModel(modelId)).thenReturn(model);
+        when(intentService.deleteModel(modelId)).thenReturn("1");
+
+        String currentPath = Path.of("upload", fileName).toAbsolutePath().toString();
+        File archive = Mockito.mock(File.class);
+        IntentController spy = Mockito.spy(intentController);
+        Mockito.doReturn(archive).when(spy).newFile(currentPath);
+        when(archive.exists()).thenReturn(false);
+
+        String nlpDeleteUrl = IntentConstant.NLP_FILE_URL_BASE + "/deleteFile/" + fileName;
+        try (MockedStatic<HttpUtil> http = Mockito.mockStatic(HttpUtil.class)) {
+            http.when(() -> HttpUtil.sendGetRequest(eq(nlpDeleteUrl), anyMap()))
+                    .thenReturn(new HttpResponseResult(200, "ok"));
+
+            assertEquals("1", spy.deleteModel(modelId));
+
+            http.verify(() -> HttpUtil.sendGetRequest(eq(nlpDeleteUrl), anyMap()));
+            Mockito.verify(intentService).deleteModel(modelId);
         }
     }
 

@@ -12,6 +12,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
+## Upgrading the server container
+
+If you mount a volume at `/home/uui/upload` for model uploads, mount the same
+volume at `/app/upload` when upgrading to the Temurin image. Ensure the container
+user (`65534:65534`) can write to the volume.
+
 ## Confirmed CCVPN deletion
 
 Use `DELETE /api/usecaseui-server/v1/intent/deleteIntentInstance/confirmed`

@@ -17,6 +17,7 @@ package org.onap.usecaseui.server.controller;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -78,15 +79,13 @@ public class IntentController {
     public String uploadModel (@RequestParam("file") MultipartFile file,@RequestParam("modelType")String modelType) {
         String fileName = file.getOriginalFilename();
 
-        String filePath = IntentConstant.UPLOADPATH + fileName ;
-
-        File dest = newFile(filePath);
-
-        if(!dest.getParentFile().exists()) {
-            dest.getParentFile().mkdirs();
-            logger.info("create dir, name=" + dest.getParentFile().getName());
-        }
         try {
+            String filePath = modelUploadPath(fileName);
+            File dest = newFile(filePath);
+            if (!dest.getParentFile().exists()) {
+                dest.getParentFile().mkdirs();
+                logger.info("create dir, name=" + dest.getParentFile().getName());
+            }
 
             file.transferTo(dest);
             logger.info("upload file, name = " + dest.getName());
@@ -122,16 +121,16 @@ public class IntentController {
             }
 
             String fileName = model.getModelName();
-            String filePath = IntentConstant.UPLOADPATH + fileName;
+            String filePath = modelUploadPath(fileName);
             logger.info("delete model file: " + filePath);
             File dest = newFile(filePath);
-            if(dest.exists()){
+            if (dest.exists()) {
                 dest.delete();
-                postDeleteFile(fileName);
                 logger.info("delete file OK: " + filePath);
-            }{
+            } else {
                 logger.info("file not found: " + filePath);
             }
+            postDeleteFile(fileName);
             result = "1";
         }catch (Exception e){
             logger.error("Details:" + e.getMessage());
@@ -140,6 +139,9 @@ public class IntentController {
         return result;
     }
 
+    private static String modelUploadPath(String fileName) {
+        return Path.of("upload", fileName).toAbsolutePath().toString();
+    }
 
     private String postDeleteFile(String fileName) {
 

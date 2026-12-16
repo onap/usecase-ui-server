@@ -19,7 +19,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class IntentConstant {
-    public final static String UPLOADPATH = "/home/uui/upload/";
     public final static String NLPLOADPATH = "/home/uuihome/uui/bert-master/upload/";
     public final static String[] QUESTIONS_CCVPN = {"bandwidth", "access point", "cloud point"};
     public final static String[] QUESTIONS_5GS = {"Communication Service Name", "Max Number of UEs", "Data Rate Downlink", "Latency", "Data Rate Uplink", "Resource Sharing Level", "Mobility", "Area"};
