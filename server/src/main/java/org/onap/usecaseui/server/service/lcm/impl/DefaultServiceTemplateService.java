@@ -15,8 +15,6 @@
  */
 package org.onap.usecaseui.server.service.lcm.impl;
 
-import com.google.common.io.Files;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ResponseBody;
@@ -34,7 +32,6 @@ import org.onap.usecaseui.server.service.lcm.domain.sdc.SDCCatalogClient;
 import org.onap.usecaseui.server.service.lcm.domain.sdc.bean.SDCServiceTemplate;
 import org.onap.usecaseui.server.service.lcm.domain.sdc.exceptions.SDCCatalogException;
 import org.onap.usecaseui.server.util.RestfulServices;
-import org.onap.usecaseui.server.util.UuiCommonUtil;
 import org.openecomp.sdc.toscaparser.api.NodeTemplate;
 import org.openecomp.sdc.toscaparser.api.Property;
 import org.openecomp.sdc.toscaparser.api.ToscaTemplate;
@@ -43,8 +40,9 @@ import org.openecomp.sdc.toscaparser.api.parameters.Input;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
 
-import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 import static org.onap.usecaseui.server.service.lcm.domain.sdc.consts.SDCConsts.CATEGORY_E2E_SERVICE;
@@ -80,14 +78,13 @@ public class DefaultServiceTemplateService implements ServiceTemplateService {
     }
 
     private ServiceTemplateInput fetchServiceTemplate(String uuid, String toscaModelPath, boolean isVF) {
-        String toPath = String.format("/home/uui/%s.csar", uuid);
-        //String toPath = String.format("D:\\work/%s.csar", uuid);
+        Path cachedCsar = Path.of("cache", uuid + ".csar").toAbsolutePath();
         try {
-        	if(!UuiCommonUtil.isExistFile(toPath)){
-        		downloadFile(toscaModelPath, toPath);
-        	}
-            return extractTemplate(toPath, isVF);
-        }  catch (IOException e) {
+            if (!Files.exists(cachedCsar)) {
+                downloadFile(toscaModelPath, cachedCsar.toString());
+            }
+            return extractTemplate(cachedCsar.toString(), isVF);
+        } catch (IOException e) {
             throw new SDCCatalogException("download csar file failed!", e);
         } catch (JToscaException e) {
             throw new SDCCatalogException("parse csar file failed!", e);
@@ -99,8 +96,10 @@ public class DefaultServiceTemplateService implements ServiceTemplateService {
             String msbUrl = RestfulServices.getMsbAddress();
             String templateUrl = String.format("https://%s%s", msbUrl, toscaModelPath);
             log.info("download Csar File Url is:"+templateUrl);
+            Path target = Path.of(toPath).toAbsolutePath();
+            Files.createDirectories(target.getParent());
             ResponseBody body = sdcCatalog.downloadCsar(templateUrl).execute().body();
-            Files.write(body.bytes(),new File(toPath));
+            Files.write(target, body.bytes());
         } catch (IOException e) {
             log.error(String.format("Download %s failed!", toscaModelPath));
             throw e;
