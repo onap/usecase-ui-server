@@ -43,6 +43,7 @@ import jakarta.annotation.Resource;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -107,6 +108,10 @@ public class IntentControllerTest {
                 .thenReturn("ok");
             when(intentService.addModel(any(IntentModel.class))).thenReturn("1");
             assertEquals(spy.uploadModel(file, "5gs"), "1");
+            String filePath = Path.of("upload", "filename.zip").toAbsolutePath().toString();
+            Mockito.verify(intentService).addModel(Mockito.argThat(model -> filePath.equals(model.getFilePath())));
+            upload.verify(() -> UploadFileUtil.formUpload(anyString(), isNull(),
+                    eq(Map.of("file", filePath)), isNull()));
         }
     }
     @Test
@@ -146,6 +151,7 @@ public class IntentControllerTest {
         String modelId = "1";
         IntentModel model = new IntentModel();
         model.setModelName("filename.zip");
+        model.setFilePath("/home/uui/upload/filename.zip");
         when(intentService.getModel(eq(modelId))).thenReturn(model);
         when(intentService.deleteModel(anyString())).thenReturn("1");
 
@@ -161,6 +167,7 @@ public class IntentControllerTest {
             when(mock.getResultContent()).thenReturn("{}");
 
             assertEquals(spy.deleteModel(modelId), "1");
+            Mockito.verify(spy).newFile(Path.of("upload", "filename.zip").toAbsolutePath().toString());
         }
     }
 
